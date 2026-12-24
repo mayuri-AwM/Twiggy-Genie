@@ -1,45 +1,179 @@
-﻿import { useEffect, useState } from 'react'
-import { createRoot } from 'react-dom/client'
-import './styles.css'
+import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { api } from "./api";
+import { Brand, ProfileFields, fields } from "./shared";
+import Dashboard from "./dashboard";
+import "./styles.css";
 
-const api = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '')
-
-function App() {
-  const [status, setStatus] = useState('Checking connection…')
-  const [attempt, setAttempt] = useState(0)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 8000)
-    let active = true
-    setStatus('Checking connection…')
-    fetch(api + '/health', { signal: controller.signal, cache: 'no-store' })
-      .then(async response => {
-        if (!response.ok || (await response.json()).status !== 'ok') throw Error()
-        if (active) setStatus('API connected')
-      })
-      .catch(() => { if (active) setStatus('API unavailable') })
-      .finally(() => clearTimeout(timer))
-    return () => {
-      active = false
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [attempt])
-
+function Header() {
   return (
-    <main className="grid min-h-screen place-items-center bg-orange-50 p-6 text-stone-900">
-      <section className="w-full max-w-md rounded-3xl bg-white p-9 shadow-sm">
-        <p className="text-sm font-semibold text-orange-700">Development preview</p>
-        <h1 className="mt-2 text-4xl font-bold tracking-tight">Twiggy Genie</h1>
-        <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-orange-100 pt-5">
-          <span role="status">{status}</span>
-          <button className="cursor-pointer rounded-full bg-stone-900 px-4 py-2 text-sm text-white hover:bg-orange-800"
-            onClick={() => setAttempt(value => value + 1)}>Check again</button>
-        </div>
-      </section>
-    </main>
-  )
+    <header>
+      <Brand />
+      <nav>
+        <a href="/#how">How it works</a>
+        <a className="outline" href="/login">
+          Sign in ↗
+        </a>
+      </nav>
+    </header>
+  );
 }
-
-createRoot(document.getElementById('root')).render(<App />)
+function Landing() {
+  return (
+    <>
+      <Header />
+      <main className="landing">
+        <section className="hero">
+          <div className="copy">
+            <div className="eyebrow">
+              <i /> YOUR PERSONAL FOOD ASSISTANT
+            </div>
+            <h1>
+              Good food.
+              <br />
+              <em>Your way.</em>
+            </h1>
+            <p>
+              Tell Genie what you’re craving. Find a meal that fits your taste,
+              your diet and your budget.
+            </p>
+            <div className="actions">
+              <a className="primary" href="/register">
+                Find my meal <b>→</b>
+              </a>
+              <a className="quiet" href="/login">
+                Sign in ↗
+              </a>
+            </div>
+          </div>
+          <figure>
+            <img
+              src="/images/harvest-bowl.jpg"
+              alt="A colorful bowl of fresh vegetables and grains"
+            />
+            <figcaption>
+              <span className="dot" /> The Genie kitchen
+            </figcaption>
+          </figure>
+        </section>
+        <section className="how" id="how">
+          <div className="eyebrow">HOW IT WORKS</div>
+          <h2>From craving to cart.</h2>
+          <div className="steps">
+            {[
+              [
+                "01",
+                "Tell Genie",
+                "Start with a craving, a budget or a dietary preference.",
+              ],
+              [
+                "02",
+                "Make it yours",
+                "Explore matching dishes and adjust your cart.",
+              ],
+              [
+                "03",
+                "Review & confirm",
+                "Check the total and ETA before placing your order.",
+              ],
+            ].map(([n, t, d]) => (
+              <article key={n}>
+                <small>{n}</small>
+                <h3>{t}</h3>
+                <p>{d}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      </main>
+      <footer>
+        <Brand />
+        <span>Food ordering with Genie</span>
+      </footer>
+    </>
+  );
+}
+function Auth({ signup }) {
+  const [error, E] = useState(""),
+    [busy, B] = useState(false);
+  return (
+    <>
+      <Header />
+      <main className="auth">
+        <aside>
+          <img src="/images/harvest-bowl.jpg" alt="Fresh vegetable bowl" />
+        </aside>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const data = fields(e.currentTarget);
+            B(true);
+            E("");
+            try {
+              const r = await api(
+                signup ? "/auth/signup" : "/auth/login",
+                "POST",
+                data,
+              );
+              sessionStorage.clear();
+              sessionStorage.setItem("session", r.token);
+              location.assign("/dashboard");
+            } catch (err) {
+              E(err.message);
+            } finally {
+              B(false);
+            }
+          }}
+        >
+          <div className="eyebrow">TWIGGY GENIE</div>
+          <h2>{signup ? "Set your table." : "Welcome back."}</h2>
+          <p>
+            {signup
+              ? "Create your account and delivery profile."
+              : "Sign in to your kitchen."}
+          </p>
+          <div className="grid">
+            <label className="wide">
+              Email
+              <input name="email" type="email" autoComplete="email" required />
+            </label>
+            <label className="wide">
+              Password
+              <input
+                name="password"
+                type="password"
+                minLength={signup ? 12 : 1}
+                maxLength={128}
+                autoComplete={signup ? "new-password" : "current-password"}
+                placeholder={signup ? "At least 12 characters" : ""}
+                required
+              />
+            </label>
+            {signup && <ProfileFields />}
+          </div>
+          {error && <p role="alert">{error}</p>}
+          <button className="primary" disabled={busy}>
+            {busy ? "Please wait…" : signup ? "Create account →" : "Sign in →"}
+          </button>
+          <a className="quiet" href={signup ? "/login" : "/register"}>
+            {signup ? "Already registered? Sign in" : "New here? Register"}
+          </a>
+        </form>
+      </main>
+    </>
+  );
+}
+const path = location.pathname;
+function App() {
+  if (["/dashboard", "/app", "/profile", "/orders"].includes(path)) {
+    if (!sessionStorage.getItem("session")) {
+      location.replace("/login");
+      return null;
+    }
+    return <Dashboard />;
+  }
+  if (["/register", "/signup", "/login"].includes(path))
+    return <Auth signup={path != "/login"} />;
+  return <Landing />;
+}
+createRoot(document.getElementById("root")).render(<App />);
