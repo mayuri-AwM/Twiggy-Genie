@@ -13,3 +13,5 @@ Work in order. Each step depends on the preceding checkpoint. Record verificatio
 8. Release — verify public services, document setup, limitations and walkthrough.
 
 Step 1 completed locally against Neon. Schema and repeatable seed verified. See DATABASE.md for commands and the dataset discrepancy.
+
+Step 2 implements signup, login, profile reads and edits, isolated evaluator tokens, and a reusable token verifier. Remote MCP token interoperability is a Step 4 checkpoint.

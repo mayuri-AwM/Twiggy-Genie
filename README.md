@@ -33,3 +33,5 @@ Defaults support local development. For overrides, copy each .env.example to .en
 See [architecture](ARCHITECTURE.md), [milestones](docs/IMPLEMENTATION_PLAN.md) and [API contract](docs/API_CONTRACT.md).
 
 Database setup and seed verification are available in [database instructions](docs/DATABASE.md). Neon schema and official catalogue are now initialized. Ordering and authentication remain pending.
+
+Signup, login, profiles and evaluator tokens are now implemented. Set JWT_SECRET in the private backend environment to a random value generated from at least 32 random bytes. See docs/API_CONTRACT.md for requests. Run the backend tests from backend with RUN_DB_TESTS=1 for the database integration suite. The remote MCP transport follows in Step 4.

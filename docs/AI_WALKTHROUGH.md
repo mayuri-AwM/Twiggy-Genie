@@ -9,3 +9,7 @@ This separates basic connectivity from later database and Gemini checks. Only th
 ## Step 1
 
 Explain how foreign keys preserve restaurant relationships, unique IDs make seeding repeatable, and transactions roll back a failed import. The first import revealed spice level zero in the actual data. A new migration corrected the database constraint. Seed verification compares every field rather than relying only on counts. ORM mappings omit automatic relationships to keep ownership joins explicit where composite foreign keys overlap.
+
+## Step 2
+
+A signup creates a user, profile and cart together. Argon2id hashes the password before storage. Login verifies that hash and returns a signed one-hour token containing the user ID. Authentication checks the signing algorithm, issuer, audience and expiry. Profile queries use the verified subject as owner. Eval users enter through the public token route and receive the same kind of token, with their own profile and empty cart. Profile changes expire pending previews so future order confirmation must use current preferences.
