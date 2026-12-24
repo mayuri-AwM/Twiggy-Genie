@@ -11,3 +11,5 @@ Work in order. Each step depends on the preceding checkpoint. Record verificatio
 6. Web — verify chat, tool traces, cart, memory and tracking. Add voice and combos after the core flow works.
 7. M6 — run at least 25 official intents and report observed outcomes, violations, tool calls, latency and costs.
 8. Release — verify public services, document setup, limitations and walkthrough.
+
+Step 1 completed locally against Neon. Schema and repeatable seed verified. See DATABASE.md for commands and the dataset discrepancy.

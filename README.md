@@ -31,3 +31,5 @@ Open http://localhost:5173 and look for **API connected**. The page calls http:/
 Defaults support local development. For overrides, copy each .env.example to .env in the same directory. Keep database credentials, signing secrets and the Gemini key in backend/.env only. Never put secrets in VITE_ variables. Match FRONTEND_ORIGIN to the browser origin exactly.
 
 See [architecture](ARCHITECTURE.md), [milestones](docs/IMPLEMENTATION_PLAN.md) and [API contract](docs/API_CONTRACT.md).
+
+Database setup and seed verification are available in [database instructions](docs/DATABASE.md). Neon schema and official catalogue are now initialized. Ordering and authentication remain pending.
