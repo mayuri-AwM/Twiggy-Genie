@@ -1,0 +1,90 @@
+﻿from math import asin, ceil, cos, radians, sin, sqrt
+
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from app.profile_types import Diet, Input
+from pydantic import Field
+
+DISH_ROWS = """
+    SELECT d.*, r.name AS restaurant_name, r.city, r.cuisine, r.rating AS restaurant_rating,
+           r.is_open, r.lat, r.lng
+    FROM dishes d JOIN restaurants r ON r.id=d.restaurant_id
+"""
+KNOWN_ALLERGENS = {"dairy", "gluten", "soy", "peanut", "tree_nut", "egg", "shellfish"}
+
+
+class Filters(Input):
+    query: str = Field(default="", max_length=120)
+    cuisine: str = Field(default="", max_length=80)
+    diet: Diet | None = None
+    max_price: int | None = Field(None, ge=0)
+    min_rating: float = Field(0, ge=0, le=5)
+    min_spice: int = Field(0, ge=0, le=5)
+    max_eta_minutes: int | None = Field(None, ge=0)
+    limit: int = Field(25, ge=1, le=100)
+
+
+def reject(code, status=409):
+    raise HTTPException(status, detail={"code": code})
+
+
+def travel_minutes(profile, row):
+    lat, lng, dest_lat, dest_lng = map(radians, (row["lat"], row["lng"], profile["lat"], profile["lng"]))
+    a = sin((dest_lat-lat)/2)**2 + cos(lat)*cos(dest_lat)*sin((dest_lng-lng)/2)**2
+    return ceil(2 * 6371 * asin(sqrt(min(1, a))) * 60 / 20)
+
+
+def compatible(diet, dish):
+    kind = dish["veg_type"]
+    return (diet == "nonveg" or (diet == "eggetarian" and kind in {"veg", "egg"})
+            or (kind == "veg" and (diet != "jain" or dish["jain_friendly"])))
+
+
+def dietary_error(profile, dish):
+    if not compatible(profile["diet"], dish):
+        return "DIET_VIOLATION"
+    allergens = set(profile["allergens"])
+    if allergens - KNOWN_ALLERGENS:
+        return "ALLERGEN_DATA_UNAVAILABLE"
+    if allergens.intersection(dish["allergens"]) or ("egg" in allergens and dish["veg_type"] == "egg"):
+        return "ALLERGEN_BLOCKED"
+    return None
+
+
+def catalogue(conn, profile, filters, restaurant_id=None):
+    params = {"value": restaurant_id or profile["city"]}
+    where = "r.id=:value" if restaurant_id else "r.city=:value AND r.is_open"
+    if restaurant_id and not conn.scalar(text("SELECT 1 FROM restaurants WHERE id=:value"), params):
+        reject("RESTAURANT_NOT_FOUND", 404)
+    rows = conn.execute(text(DISH_ROWS + " WHERE " + where +
+                             " ORDER BY r.rating DESC, r.id, d.rating DESC, d.id"), params).mappings()
+    groups = {}
+    for row in rows:
+        eta = row["prep_minutes"] + travel_minutes(profile, row)
+        if dietary_error(profile, row) or (filters.diet and not compatible(filters.diet, row)):
+            continue
+        names = " ".join([row["name"], row["restaurant_name"], row["cuisine"]]).casefold()
+        if filters.query.casefold() not in names or filters.cuisine.casefold() not in row["cuisine"].casefold():
+            continue
+        if (row["restaurant_rating"] < filters.min_rating or row["spice_level"] < filters.min_spice
+                or (filters.max_price is not None and row["price"] > filters.max_price)
+                or (filters.max_eta_minutes is not None and eta > filters.max_eta_minutes)):
+            continue
+        item = {key: row[key] for key in ("id", "restaurant_id", "name", "price", "veg_type", "jain_friendly",
+                                          "spice_level", "allergens", "rating", "prep_minutes")}
+        item["eta_minutes"] = eta
+        group = groups.setdefault(row["restaurant_id"], {
+            "id": row["restaurant_id"], "name": row["restaurant_name"], "cuisine": row["cuisine"],
+            "rating": row["restaurant_rating"], "is_open": row["is_open"], "eta_minutes": eta,
+            "matching_dishes": [],
+        })
+        group["eta_minutes"] = min(group["eta_minutes"], eta)
+        group["matching_dishes"].append(item)
+    if restaurant_id:
+        return {"restaurant_id": restaurant_id, "dishes": groups.get(restaurant_id, {}).get("matching_dishes", [])[:filters.limit]}
+    result = list(groups.values())[:filters.limit]
+    for group in result:
+        group["matching_dishes"] = group["matching_dishes"][:5]
+        group["eta_minutes"] = min(d["eta_minutes"] for d in group["matching_dishes"])
+    return {"restaurants": result}

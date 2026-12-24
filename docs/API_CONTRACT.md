@@ -6,8 +6,6 @@ GET /health is public. HTTP 200 returns `{"status":"ok"}`. It checks only the AP
 
 ## Planned
 
-POST /api/eval/token will accept diet, allergens, city and budget and return a fresh user's bearer token in the token field. Supported diets are veg, jain, eggetarian and nonveg.
-
 Streamable HTTP at /mcp will require bearer authentication. Required tools are search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order and cancel_order. Detailed schemas will follow implementation.
 
 ## Step 2 authentication
@@ -31,3 +29,25 @@ Example evaluator body:
 ```
 
 Malformed bodies return 422 without echoing their contents. Missing or invalid credentials return 401. Duplicate signup returns 409. Rate limits return 429 with Retry-After. The database tracks one-minute windows per peer IP (10 signups, 15 logins, 60 eval requests). Login also uses a 15-attempt window per email. Configure trusted proxies carefully at deployment so peer addresses are accurate.
+
+## Step 3 commerce
+
+All routes require the bearer token issued in Step 2. Use the API under /api. Amounts are INR. Item prices come from the stored catalogue and totals have no added fees.
+
+| Method and route | Request and behavior |
+|---|---|
+| GET /restaurants | Search the profile city and open restaurants. Optional query, cuisine, diet, max_price, min_rating (restaurant), min_spice, max_eta_minutes and limit. Returns restaurants and up to five matching dishes per result. |
+| GET /restaurants/{restaurant_id}/menu | Same filters, with limit applied to dishes. Can browse menus outside the delivery city. Profile dietary and allergen restrictions apply. |
+| GET /cart | Current version, items, total, ETA, explicit cap and validation warnings. |
+| POST /cart/items | dish_id, optional positive quantity (default 1), optional max_total to tighten the cap. |
+| PATCH /cart/items/{dish_id} | Set quantity (1–999). |
+| DELETE /cart/items/{dish_id} | Remove the line. |
+| POST /cart/items/{dish_id}/swap | replacement_dish_id. Moves the entire quantity atomically. |
+| PATCH /cart/budget | Explicitly set max_total, or null to clear it. The profile budget still applies. Change the saved budget through the profile API only on user instruction. |
+| POST /orders/preview | Optional max_total. Returns itemized cart, total, estimated minutes, confirmation_id, expiry and stage. |
+| POST /orders | Required confirmation_id. Returns the order ID or CONFIRM_AGAIN with a new ID when total exceeds INR 2,000. The chat client must await a fresh yes for each confirmation. |
+| GET /orders | Most recent orders owned by the caller, optional limit. |
+| GET /orders/{order_id} | Current status, timeline, estimated arrival and purchased item snapshots. |
+| POST /orders/{order_id}/cancel | Cancel before OUT_FOR_DELIVERY. Repeated cancellation returns the cancelled order. |
+
+Rejected business actions use detail.code, for example ALLERGEN_BLOCKED, DIET_VIOLATION, BUDGET_EXCEEDED, CLOSED_RESTAURANT and INVALID_CONFIRMATION. Unknown allergen labels in a profile prevent safe recommendations until resolved. Safety checks use the provided catalogue labels. Restaurant descriptions are excluded from the commerce responses.

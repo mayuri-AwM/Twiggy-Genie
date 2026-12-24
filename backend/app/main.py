@@ -7,6 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .auth_api import router
+from .commerce_api import router as commerce_router
 from .config import Settings
 
 settings = Settings()
@@ -14,7 +15,7 @@ app = FastAPI(title="Twiggy Genie", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
-    allow_methods=["GET", "POST", "PATCH"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -26,6 +27,7 @@ def health() -> dict[str, Literal["ok"]]:
 
 
 app.include_router(router)
+app.include_router(commerce_router)
 
 
 @app.exception_handler(RequestValidationError)

@@ -2,7 +2,7 @@
 
 A food ordering assistant that will share authenticated MCP tools with external clients.
 
-Step 0 provides a FastAPI health endpoint and a React connection check. All ordering features are pending. The local demo runs without credentials.
+The browser currently shows a connection check. The authenticated FastAPI backend supports profiles, menu search, cart edits and simulated orders.
 
 ## Local setup on Windows
 
@@ -32,6 +32,8 @@ Defaults support local development. For overrides, copy each .env.example to .en
 
 See [architecture](ARCHITECTURE.md), [milestones](docs/IMPLEMENTATION_PLAN.md) and [API contract](docs/API_CONTRACT.md).
 
-Database setup and seed verification are available in [database instructions](docs/DATABASE.md). Neon schema and official catalogue are now initialized. Ordering and authentication remain pending.
+Database setup and seed verification are available in [database instructions](docs/DATABASE.md). Neon schema and official catalogue are now initialized.
 
 Signup, login, profiles and evaluator tokens are now implemented. Set JWT_SECRET in the private backend environment to a random value generated from at least 32 random bytes. See docs/API_CONTRACT.md for requests. Run the backend tests from backend with RUN_DB_TESTS=1 for the database integration suite. The remote MCP transport follows in Step 4.
+
+Step 3 adds authenticated restaurant search, menus, cart edits, order preview, placement, tracking and cancellation. Start with GET /api/restaurants using an evaluator bearer token. See docs/API_CONTRACT.md for parameters and docs/AI_WALKTHROUGH.md for confirmation and simulator behavior.

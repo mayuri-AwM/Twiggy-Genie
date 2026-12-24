@@ -15,3 +15,5 @@ Work in order. Each step depends on the preceding checkpoint. Record verificatio
 Step 1 completed locally against Neon. Schema and repeatable seed verified. See DATABASE.md for commands and the dataset discrepancy.
 
 Step 2 implements signup, login, profile reads and edits, isolated evaluator tokens, and a reusable token verifier. Remote MCP token interoperability is a Step 4 checkpoint.
+
+Step 3 implements guarded commerce services and REST routes for catalogue, cart and orders. Next checkpoint is Step 4, the remote MCP server and external client.

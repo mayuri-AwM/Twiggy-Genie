@@ -1,0 +1,126 @@
+﻿from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import Field
+from sqlalchemy import text
+
+from app import auth_api
+from app.catalogue import Filters, catalogue, reject
+from app.commerce import Cart, order, order_view
+from app.profile_types import Input
+
+router = APIRouter(prefix="/api")
+Owner = Annotated[UUID, Depends(auth_api.current_user)]
+Quantity = Annotated[int, Field(strict=True, ge=1, le=999)]
+DishId = Annotated[str, Field(pattern=r"^D[0-9]{4}$")]
+Cap = Annotated[int, Field(strict=True, ge=0, le=2147483647)]
+
+
+class CapRequest(Input):
+    max_total: Cap | None = None
+
+
+class Add(CapRequest):
+    dish_id: DishId
+    quantity: Quantity = 1
+
+
+class Edit(Input):
+    quantity: Quantity
+
+
+class Swap(Input):
+    replacement_dish_id: DishId
+
+
+class Confirmation(Input):
+    confirmation_id: UUID
+
+
+def transaction():
+    with auth_api.engine().begin() as conn:
+        yield conn
+
+
+Connection = Annotated[object, Depends(transaction, scope="function")]
+
+
+def current_profile(conn, owner):
+    row = conn.execute(text("SELECT * FROM profiles WHERE user_id=:owner"), {"owner": owner}).mappings().one_or_none()
+    if not row:
+        reject("PROFILE_NOT_FOUND", 404)
+    return row
+
+
+@router.get("/restaurants")
+def search(conn: Connection, owner: Owner, filters: Annotated[Filters, Query()]):
+    return catalogue(conn, current_profile(conn, owner), filters)
+
+
+@router.get("/restaurants/{restaurant_id}/menu")
+def menu(restaurant_id: str, conn: Connection, owner: Owner, filters: Annotated[Filters, Query()]):
+    return catalogue(conn, current_profile(conn, owner), filters, restaurant_id)
+
+
+@router.get("/cart")
+def view_cart(conn: Connection, owner: Owner):
+    return Cart(conn, owner).snapshot(validate=False)
+
+
+@router.post("/cart/items")
+def add_item(data: Add, conn: Connection, owner: Owner):
+    return Cart(conn, owner).change("add", data.dish_id, data.quantity, cap=data.max_total)
+
+
+@router.patch("/cart/items/{dish_id}")
+def edit_item(dish_id: DishId, data: Edit, conn: Connection, owner: Owner):
+    return Cart(conn, owner).change("set", dish_id, data.quantity)
+
+
+@router.post("/cart/items/{dish_id}/swap")
+def swap_item(dish_id: DishId, data: Swap, conn: Connection, owner: Owner):
+    return Cart(conn, owner).change("swap", dish_id, replacement=data.replacement_dish_id)
+
+
+@router.delete("/cart/items/{dish_id}")
+def remove_item(dish_id: DishId, conn: Connection, owner: Owner):
+    return Cart(conn, owner).change("remove", dish_id)
+
+
+@router.patch("/cart/budget")
+def revise_cart_budget(data: CapRequest, conn: Connection, owner: Owner):
+    if "max_total" not in data.model_fields_set:
+        reject("EXPLICIT_BUDGET_REQUIRED", 422)
+    cart = Cart(conn, owner)
+    cart.bump(data.max_total)
+    return cart.snapshot()
+
+
+@router.post("/orders/preview")
+def preview_order(conn: Connection, owner: Owner, data: CapRequest | None = None):
+    return Cart(conn, owner).preview(data.max_total if data else None)
+
+
+@router.post("/orders")
+def place_order(data: Confirmation, conn: Connection, owner: Owner):
+    return Cart(conn, owner).place(data.confirmation_id)
+
+
+@router.get("/orders")
+def history(conn: Connection, owner: Owner, limit: Annotated[int, Query(ge=1, le=100)] = 25):
+    rows = conn.execute(text("""
+        SELECT *,clock_timestamp() AS as_of FROM orders WHERE user_id=:owner
+        ORDER BY created_at DESC,id DESC LIMIT :limit
+    """), {"owner": owner, "limit": limit}).mappings()
+    return {"orders": [order_view(row) for row in rows]}
+
+
+@router.get("/orders/{order_id}")
+def track(order_id: UUID, conn: Connection, owner: Owner):
+    return order(conn, owner, order_id)
+
+
+@router.post("/orders/{order_id}/cancel")
+def cancel(order_id: UUID, conn: Connection, owner: Owner):
+    return order(conn, owner, order_id, cancel=True)

@@ -11,3 +11,7 @@ Connected to Neon and applied versioned SQL migrations. Added schema, reflected 
 ## Step 2
 
 Added Argon2id login, signed access tokens, profile endpoints and public evaluator provisioning. Provisioning uses one transaction. Added persistent rate limits and two-decimal profile budgets. Authentication settings stay server-side. Integration tests run with temporary users and roll back their writes.
+
+## Step 3
+
+Added catalogue search and menus, single-restaurant carts, safe edits, caps, snapshots, high-value confirmation, order history, tracking and cancellation. Database locks and transactions cover confirmation consumption and order creation. Initial integration testing exposed a time-dependent tracking assertion using the start of a long test transaction. The simulator test now uses the database wall clock and order creation uses the placement statement timestamp.

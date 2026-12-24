@@ -13,3 +13,11 @@ Explain how foreign keys preserve restaurant relationships, unique IDs make seed
 ## Step 2
 
 A signup creates a user, profile and cart together. Argon2id hashes the password before storage. Login verifies that hash and returns a signed one-hour token containing the user ID. Authentication checks the signing algorithm, issuer, audience and expiry. Profile queries use the verified subject as owner. Eval users enter through the public token route and receive the same kind of token, with their own profile and empty cart. Profile changes expire pending previews so future order confirmation must use current preferences.
+
+## Step 3
+
+Search uses maximum dish prep time for a cart plus straight-line travel at 20 km/h, rounded up. A single-restaurant cart keeps that estimate meaningful. Each cart write locks the cart and checks the resulting lines before commit. A failed swap rolls back the removal and replacement together.
+
+The five-minute preview binds an owner, cart version, profile version and exact contents. Placement locks the cart and preview, rechecks current dish prices and constraints, consumes the ID and creates the order in one transaction. After a successful placement the cart is empty. A total over INR 2,000 returns a fresh challenge on the first placement call. Client-side explicit yes belongs to the later agent step.
+
+Order tracking derives progress from persisted timestamps. For demonstrations it advances every 15 seconds and reaches DELIVERED at 60 seconds. The ETA shown for the meal is the separate prep-plus-travel estimate. Cancellation freezes the timeline and is allowed before the 45-second out-for-delivery point.

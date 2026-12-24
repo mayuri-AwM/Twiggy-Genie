@@ -1,6 +1,4 @@
-﻿from contextlib import contextmanager
-import os
-from uuid import uuid4
+﻿from uuid import uuid4
 
 import jwt
 import pytest
@@ -8,7 +6,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app import auth_api
-from app.db import get_engine
 from app.main import app
 from app.security import create_token, passwords, signing_key
 
@@ -18,32 +15,6 @@ CLIENT = TestClient(app)
 
 def headers(token):
     return {"Authorization": f"Bearer {token}"}
-
-
-@pytest.fixture
-def isolated(monkeypatch):
-    if os.environ.get("RUN_DB_TESTS") != "1":
-        pytest.skip("Enable RUN_DB_TESTS for Neon integration tests.")
-    db = get_engine()
-    with db.connect() as conn:
-        outer = conn.begin()
-
-        class Sandbox:
-            @contextmanager
-            def begin(self):
-                with conn.begin_nested():
-                    yield conn
-
-            @contextmanager
-            def connect(self):
-                yield conn
-
-        monkeypatch.setattr(auth_api, "engine", Sandbox)
-        try:
-            yield conn
-        finally:
-            outer.rollback()
-    db.dispose()
 
 
 def test_evaluator_contract_and_ownership(isolated):
