@@ -33,6 +33,7 @@ class Results(BaseModel):
 
 class Menu(BaseModel):
     restaurant_id: str
+    restaurant_name: str = ""
     dishes: list[Dish]
 
 
@@ -53,6 +54,8 @@ class Basket(BaseModel):
     eta_minutes: int
     warnings: list[str]
     max_total: int | None
+    preferences_set: bool = False
+    order_diet: str | None = None
 
 
 class Preview(Basket):

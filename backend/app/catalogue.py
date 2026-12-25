@@ -1,4 +1,5 @@
-﻿from math import asin, ceil, cos, radians, sin, sqrt
+from math import asin, ceil, cos, radians, sin, sqrt
+import re
 
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -52,14 +53,34 @@ def dietary_error(profile, dish):
     return None
 
 
+def dish_display_name(name):
+    return re.sub(r"(?:\s*\((?:regular|special|combo|large)\))+$", "", name, flags=re.I).strip()
+
+
+def ordering_profile(profile, cart):
+    effective = dict(profile)
+    effective["preferences_set"] = cart["preferences_set"]
+    if cart["preferences_set"]:
+        effective["diet"] = cart["order_diet"]
+        effective["default_budget"] = None
+        effective["order_budget"] = cart["explicit_budget"]
+    return effective
+
+
 def catalogue(conn, profile, filters, restaurant_id=None):
+    if profile.get("order_preferences_required") and not profile.get("preferences_set"):
+        reject("ORDER_PREFERENCES_REQUIRED")
     params = {"value": restaurant_id or profile["city"]}
     where = "r.id=:value" if restaurant_id else "r.city=:value AND r.is_open"
-    if restaurant_id and not conn.scalar(text("SELECT 1 FROM restaurants WHERE id=:value"), params):
-        reject("RESTAURANT_NOT_FOUND", 404)
+    restaurant_name = None
+    if restaurant_id:
+        restaurant_name = conn.scalar(text("SELECT name FROM restaurants WHERE id=:value"), params)
+        if not restaurant_name:
+            reject("RESTAURANT_NOT_FOUND", 404)
     rows = conn.execute(text(DISH_ROWS + " WHERE " + where +
                              " ORDER BY r.rating DESC, r.id, d.rating DESC, d.id"), params).mappings()
     groups = {}
+    seen = set()
     for row in rows:
         eta = row["prep_minutes"] + travel_minutes(profile, row)
         if dietary_error(profile, row) or (filters.diet and not compatible(filters.diet, row)):
@@ -67,10 +88,17 @@ def catalogue(conn, profile, filters, restaurant_id=None):
         names = " ".join([row["name"], row["restaurant_name"], row["cuisine"]]).casefold()
         if filters.query.casefold() not in names or filters.cuisine.casefold() not in row["cuisine"].casefold():
             continue
+        if (profile.get("order_budget") is not None and row["price"] > profile["order_budget"]):
+            continue
         if (row["restaurant_rating"] < filters.min_rating or row["spice_level"] < filters.min_spice
                 or (filters.max_price is not None and row["price"] > filters.max_price)
                 or (filters.max_eta_minutes is not None and eta > filters.max_eta_minutes)):
             continue
+        # Catalogue variants of the same dish at one restaurant share one choice.
+        key = (row["restaurant_id"], dish_display_name(row["name"]).casefold())
+        if key in seen:
+            continue
+        seen.add(key)
         item = {key: row[key] for key in ("id", "restaurant_id", "name", "price", "veg_type", "jain_friendly",
                                           "spice_level", "allergens", "rating", "prep_minutes")}
         item["eta_minutes"] = eta
@@ -82,7 +110,7 @@ def catalogue(conn, profile, filters, restaurant_id=None):
         group["eta_minutes"] = min(group["eta_minutes"], eta)
         group["matching_dishes"].append(item)
     if restaurant_id:
-        return {"restaurant_id": restaurant_id, "dishes": groups.get(restaurant_id, {}).get("matching_dishes", [])[:filters.limit]}
+        return {"restaurant_id": restaurant_id, "restaurant_name": restaurant_name, "dishes": groups.get(restaurant_id, {}).get("matching_dishes", [])[:filters.limit]}
     result = list(groups.values())[:filters.limit]
     for group in result:
         group["matching_dishes"] = group["matching_dishes"][:5]

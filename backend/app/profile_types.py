@@ -1,4 +1,4 @@
-﻿from decimal import Decimal
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
@@ -38,7 +38,12 @@ class EvalProfile(Input):
     budget: Budget
 
 
-class Signup(EvalProfile):
+class Signup(Input):
+    city: City
+    allergens: Allergens = Field(default_factory=list)
+    # Accept older clients that supplied these fields at signup.
+    diet: Diet = "nonveg"
+    budget: Budget | None = None
     email: Email
     password: Annotated[SecretStr, Field(min_length=12, max_length=128)]
     address: Address
@@ -72,7 +77,11 @@ class ProfilePatch(Input):
         return self
 
 
-class Profile(EvalProfile):
+class Profile(Input):
+    city: City
+    diet: Diet
+    allergens: Allergens
+    budget: Budget | None
     address: str | None
     lat: Latitude
     lng: Longitude

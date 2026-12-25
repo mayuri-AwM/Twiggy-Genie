@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220" role="img" aria-label="Illustration of a plate of food">
+  <rect width="320" height="220" fill="#f1e4c7"/>
+  <circle cx="160" cy="110" r="91" fill="#d1b887"/>
+  <circle cx="160" cy="105" r="88" fill="#fff9e8"/>
+  <circle cx="160" cy="105" r="70" fill="#e6d7b0"/>
+  <circle cx="160" cy="105" r="64" fill="#f6d479"/>
+  <g fill="#d68838"><ellipse cx="131" cy="83" rx="19" ry="12"/><ellipse cx="181" cy="125" rx="22" ry="13"/><ellipse cx="145" cy="133" rx="14" ry="10"/><ellipse cx="189" cy="83" rx="13" ry="9"/></g>
+  <g fill="#719250"><ellipse cx="151" cy="68" rx="13" ry="6" transform="rotate(-30 151 68)"/><ellipse cx="122" cy="113" rx="14" ry="7" transform="rotate(35 122 113)"/><ellipse cx="170" cy="94" rx="15" ry="7" transform="rotate(-35 170 94)"/><ellipse cx="201" cy="106" rx="12" ry="6" transform="rotate(50 201 106)"/></g>
+  <g fill="#c85939"><circle cx="148" cy="97" r="7"/><circle cx="176" cy="68" r="6"/><circle cx="157" cy="118" r="7"/><circle cx="194" cy="143" r="5"/></g>
+  <g fill="#fff1bd"><ellipse cx="136" cy="101" rx="8" ry="3" transform="rotate(-25 136 101)"/><ellipse cx="171" cy="142" rx="9" ry="3"/><ellipse cx="180" cy="108" rx="8" ry="3" transform="rotate(30 180 108)"/></g>
+</svg>

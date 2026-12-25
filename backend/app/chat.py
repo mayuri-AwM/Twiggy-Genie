@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -12,7 +13,7 @@ from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
 from app import auth_api
-from app.commerce_api import Cap, DishId, Quantity
+from app.commerce_api import Cap, DishId, Quantity, current_profile
 from app.commerce import order
 from app.config import Settings
 from app.mcp_client import connect
@@ -28,6 +29,9 @@ Inspect dish labels for additional requested exclusions. Supply max_total on add
 Use only IDs returned by tools. Clarify ambiguous requests with one question. Ask before replacing a restaurant.
 A recommendation is not an instruction to add. Use preview_order before checkout and stop for confirmation.
 Only cancel an order on an explicit request. A combo must respect all current constraints.
+For spicy requests use min_spice of at least 3 when searching or reading menus. Show only matching dishes.
+If the user asks for less spicy or not spicy, respect that wording instead. Ask for a specific dish or cuisine if needed.
+Use dish names without trailing Regular, Special, Combo or Large labels in your replies.
 Use concise text. Menu cards, combo cards, cart and previews are displayed by the app."""
 
 
@@ -58,8 +62,9 @@ def begin_turn(owner, data):
             SELECT role,content,events FROM messages WHERE conversation_id=:c
             ORDER BY created_at DESC LIMIT 16
         """), {"c":cid}).mappings().all()[::-1]
-        profile = conn.execute(text("SELECT city,diet,allergens,default_budget FROM profiles WHERE user_id=:u"),
-                               {"u":owner}).mappings().one()
+        profile = current_profile(conn, owner)
+        cart_preferences = conn.execute(text("SELECT preferences_set,explicit_budget FROM carts WHERE user_id=:u"),
+                                        {"u": owner}).mappings().one()
         favorites = conn.execute(text("""
             SELECT i.dish_id,i.dish_name,sum(i.quantity) AS quantity FROM order_items i
             JOIN orders o ON o.id=i.order_id WHERE o.user_id=:u AND o.cancelled_at IS NULL
@@ -70,7 +75,9 @@ def begin_turn(owner, data):
             busy_until=clock_timestamp()+interval '150 seconds' WHERE id=:c"""), {"lease":lease,"c":cid})
         conn.execute(text("INSERT INTO messages(id,conversation_id,role,content) VALUES (:id,:c,'user',:msg)"),
                      {"id":uuid4(),"c":cid,"msg":data.message})
-    context = {"profile":dict(profile),"previous_favorites":[dict(f) for f in favorites],
+    context = {"profile": {k: profile[k] for k in ("city", "diet", "allergens", "default_budget")},
+               "order_budget": cart_preferences["explicit_budget"] if cart_preferences["preferences_set"] else None,
+               "previous_favorites":[dict(f) for f in favorites],
                "history":[dict(m) for m in history]}
     return cid, lease, row["pending_preview_id"], context
 
@@ -82,6 +89,19 @@ def finish_turn(cid, lease, reply, logs, pending):
             conn.execute(text("""INSERT INTO messages(id,conversation_id,role,content,events)
                 VALUES (:id,:c,'assistant',:reply,CAST(:logs AS jsonb))"""),
                 {"id":uuid4(),"c":cid,"reply":reply,"logs":json.dumps(logs,default=str)})
+
+
+def constrain_search(message, name, arguments):
+    arguments = dict(arguments or {})
+    message = message.casefold()
+    spicy = re.search(r"\b(spicy|spiced)\b", message)
+    mild = re.search(r"\b(not|less|no|low|mild)\s+(?:too\s+)?(?:spicy|spice)\b", message)
+    if spicy and not mild and name in {"search_restaurants", "get_menu", "build_meal_combo"}:
+        arguments["min_spice"] = max(3, int(arguments.get("min_spice") or 0))
+        if name in {"search_restaurants", "get_menu"}:
+            query = re.sub(r"\b(?:spicy|spiced|food|foods|dish|dishes|something|options)\b", " ", arguments.get("query") or "", flags=re.I)
+            arguments["query"] = " ".join(query.split())
+    return arguments
 
 
 def tool_value(result):
@@ -149,7 +169,8 @@ async def answer(data, token, state):
                             if call.name not in SAFE_TOOLS or len(logs)>=8:
                                 raise ValueError("tool limit")
                             yield event("tool_start",name=call.name)
-                            value = tool_value(await client.call_tool(call.name,dict(call.args or {})))
+                            arguments = constrain_search(data.message, call.name, call.args)
+                            value = tool_value(await client.call_tool(call.name, arguments))
                             yield event("tool_result",name=call.name,result=value)
                             logs.append({"tool":call.name,"result":value})
                             if call.name=="preview_order" and value.get("confirmation_id"):

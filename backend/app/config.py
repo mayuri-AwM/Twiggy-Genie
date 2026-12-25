@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -10,5 +10,6 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = None
     jwt_secret: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
+    unsplash_access_key: SecretStr | None = None
     llm_model: str = ""
     mcp_public_url: str = "http://localhost:8000/mcp"

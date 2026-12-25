@@ -227,3 +227,7 @@ node_modules/
 .vite/
 .env.*
 !.env.example
+
+# Playwright reports
+frontend/test-results/
+frontend/playwright-report/

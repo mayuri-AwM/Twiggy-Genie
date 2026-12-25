@@ -1,11 +1,11 @@
-﻿import hashlib
+import hashlib
 import json
 from datetime import timedelta
 from uuid import uuid4
 
 from sqlalchemy import text
 
-from app.catalogue import DISH_ROWS, dietary_error, reject, travel_minutes
+from app.catalogue import DISH_ROWS, dietary_error, ordering_profile, reject, travel_minutes
 
 
 class Cart:
@@ -14,10 +14,11 @@ class Cart:
     def __init__(self, conn, owner):
         self.conn = conn
         self.owner = owner
-        self.profile = conn.execute(text("SELECT * FROM profiles WHERE user_id=:id FOR SHARE"),
+        self.base_profile = conn.execute(text("SELECT * FROM profiles WHERE user_id=:id FOR SHARE"),
                                     {"id": owner}).mappings().one()
         self.cart = conn.execute(text("SELECT * FROM carts WHERE user_id=:id FOR UPDATE"),
                                  {"id": owner}).mappings().one()
+        self.profile = ordering_profile(self.base_profile, self.cart)
 
     def execute(self, sql, **values):
         return self.conn.execute(text(sql), {"cart": self.cart["id"], "owner": self.owner, **values})
@@ -28,6 +29,8 @@ class Cart:
             ORDER BY d.id FOR SHARE OF d,r
         """).mappings()
         items, errors = [], []
+        if self.profile.get("order_preferences_required") and not self.cart["preferences_set"]:
+            errors.append("ORDER_PREFERENCES_REQUIRED")
         total = eta = 0
         restaurants = set()
         for row in rows:
@@ -53,7 +56,8 @@ class Cart:
         if validate and errors:
             reject(errors[0])
         return {"items": items, "total": total, "eta_minutes": eta, "warnings": sorted(set(errors)),
-                "cart_id": str(self.cart["id"]), "version": self.cart["version"], "max_total": cap}
+                "cart_id": str(self.cart["id"]), "version": self.cart["version"], "max_total": cap,
+                "preferences_set": self.cart["preferences_set"], "order_diet": self.cart["order_diet"]}
 
     def bump(self, cap):
         self.cart = self.execute("""
@@ -61,6 +65,12 @@ class Cart:
             WHERE id=:cart RETURNING *
         """, cap=cap).mappings().one()
         self.execute("UPDATE order_previews SET expires_at=now() WHERE cart_id=:cart AND consumed_at IS NULL AND expires_at>now()")
+
+    def preferences(self, diet, max_total):
+        self.execute("UPDATE carts SET preferences_set=true, order_diet=:diet WHERE id=:cart", diet=diet)
+        self.bump(max_total)
+        self.profile = ordering_profile(self.base_profile, self.cart)
+        return self.snapshot(validate=False)
 
     def change(self, mode, dish_id, quantity=1, replacement=None, cap=None):
         if mode in ("add", "swap"):
@@ -139,6 +149,7 @@ class Cart:
             JOIN dishes d ON d.id=i.dish_id WHERE i.cart_id=:cart
         """, id=order_id)
         self.execute("DELETE FROM cart_items WHERE cart_id=:cart")
+        self.execute("UPDATE carts SET preferences_set=false, order_diet=NULL WHERE id=:cart")
         self.bump(None)
         return {"order_id": order_id, "status": "PLACED", "total": current["total"]}
 

@@ -1,4 +1,4 @@
-﻿import hashlib
+import hashlib
 import hmac
 import json
 import secrets
@@ -62,12 +62,12 @@ def register(profile, email=None, password_hash=None):
         if inserted is None:
             raise HTTPException(409, "Unable to register with these details.")
         conn.execute(text("""
-            INSERT INTO profiles (user_id, city, diet, allergens, default_budget, address, lat, lng)
-            VALUES (:id, :city, :diet, CAST(:allergens AS jsonb), :budget, :address, :lat, :lng)
+            INSERT INTO profiles (user_id, city, diet, allergens, default_budget, address, lat, lng, order_preferences_required)
+            VALUES (:id, :city, :diet, CAST(:allergens AS jsonb), :budget, :address, :lat, :lng, :require_preferences)
         """), {"id": user_id, "city": profile.city, "diet": profile.diet,
                "allergens": json.dumps(profile.allergens), "budget": profile.budget,
                "address": getattr(profile, "address", None), "lat": getattr(profile, "lat", lat),
-               "lng": getattr(profile, "lng", lng)})
+               "lng": getattr(profile, "lng", lng), "require_preferences": email is not None})
         conn.execute(text("INSERT INTO carts (id, user_id) VALUES (:id, :owner)"),
                      {"id": uuid4(), "owner": user_id})
     return Token(token=token)

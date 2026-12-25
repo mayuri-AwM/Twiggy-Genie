@@ -1,4 +1,4 @@
-﻿from typing import Annotated
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -6,9 +6,9 @@ from pydantic import Field
 from sqlalchemy import text
 
 from app import auth_api
-from app.catalogue import Filters, catalogue, reject
+from app.catalogue import Filters, catalogue, ordering_profile, reject
 from app.commerce import Cart, order, order_view
-from app.profile_types import Input
+from app.profile_types import Diet, Input
 
 router = APIRouter(prefix="/api")
 Owner = Annotated[UUID, Depends(auth_api.current_user)]
@@ -19,6 +19,11 @@ Cap = Annotated[int, Field(strict=True, ge=0, le=2147483647)]
 
 class CapRequest(Input):
     max_total: Cap | None = None
+
+
+class OrderPreferences(Input):
+    diet: Diet
+    max_total: Cap | None
 
 
 class Add(CapRequest):
@@ -50,7 +55,8 @@ def current_profile(conn, owner):
     row = conn.execute(text("SELECT * FROM profiles WHERE user_id=:owner"), {"owner": owner}).mappings().one_or_none()
     if not row:
         reject("PROFILE_NOT_FOUND", 404)
-    return row
+    cart = conn.execute(text("SELECT * FROM carts WHERE user_id=:owner"), {"owner": owner}).mappings().one()
+    return ordering_profile(row, cart)
 
 
 @router.get("/restaurants")
@@ -86,6 +92,11 @@ def swap_item(dish_id: DishId, data: Swap, conn: Connection, owner: Owner):
 @router.delete("/cart/items/{dish_id}")
 def remove_item(dish_id: DishId, conn: Connection, owner: Owner):
     return Cart(conn, owner).change("remove", dish_id)
+
+
+@router.patch("/cart/preferences")
+def set_order_preferences(data: OrderPreferences, conn: Connection, owner: Owner):
+    return Cart(conn, owner).preferences(data.diet, data.max_total)
 
 
 @router.patch("/cart/budget")

@@ -26,25 +26,6 @@ export function ProfileFields({ profile = {} }) {
         </select>
       </label>
       <label>
-        Diet
-        <select name="diet" defaultValue={profile.diet}>
-          {["veg", "jain", "eggetarian", "nonveg"].map((x) => (
-            <option key={x}>{x}</option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Budget (₹)
-        <input
-          name="budget"
-          min="0"
-          type="number"
-          step=".01"
-          defaultValue={profile.budget ?? 500}
-          required
-        />
-      </label>
-      <label>
         Allergens
         <input
           name="allergens"
@@ -110,7 +91,7 @@ export function fields(form) {
       .split(",")
       .map((x) => x.trim())
       .filter(Boolean);
-    for (const k of ["budget", "lat", "lng"]) d[k] = Number(d[k]);
+    for (const k of ["budget", "lat", "lng"]) if (k in d) d[k] = Number(d[k]);
   }
   return d;
 }

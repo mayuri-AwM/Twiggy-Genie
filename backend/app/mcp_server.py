@@ -47,10 +47,10 @@ async def search_restaurants(query: str = "", cuisine: str = "", diet: Diet | No
 
 
 @server.tool()
-async def get_menu(restaurant_id: str, query: str = "", max_price: int | None = None, limit: int = 25) -> Menu:
+async def get_menu(restaurant_id: str, query: str = "", max_price: int | None = None, limit: int = 25, min_spice: int = 0) -> Menu:
     """Read compatible dishes with original IDs, prices and estimated arrival."""
     return await commerce(Menu, lambda c, u: catalogue(c, current_profile(c, u),
-                          Filters(query=query, max_price=max_price, limit=limit), restaurant_id))
+                          Filters(query=query, max_price=max_price, limit=limit, min_spice=min_spice), restaurant_id))
 
 
 @server.tool()
@@ -75,6 +75,12 @@ async def swap_dish(dish_id: DishId, replacement_dish_id: DishId) -> Basket:
 async def remove_from_cart(dish_id: DishId) -> Basket:
     """Remove an existing cart line."""
     return await commerce(Basket, lambda c, u: Cart(c, u).change("remove", dish_id))
+
+
+@server.tool()
+async def set_order_preferences(diet: Diet, max_total: Cap | None) -> Basket:
+    """Set the user's requested diet and total budget for this order. Use null for no budget limit."""
+    return await commerce(Basket, lambda c, u: Cart(c, u).preferences(diet, max_total))
 
 
 @server.tool()
@@ -109,12 +115,14 @@ async def cancel_order(order_id: UUID) -> Order:
 
 @server.tool()
 async def build_meal_combo(max_total: Cap, quantity_each: Quantity = 1,
-                           max_eta_minutes: int | None = None) -> Combos:
+                           max_eta_minutes: int | None = None, min_spice: int = 0) -> Combos:
     """Find two different compatible dishes from one open restaurant within the total cap."""
     def build(conn, owner):
         profile = current_profile(conn, owner)
         cap = min(max_total, profile["default_budget"]) if profile["default_budget"] is not None else max_total
-        filters = Filters(max_price=int(cap)//quantity_each, max_eta_minutes=max_eta_minutes, limit=25)
+        if profile.get("order_budget") is not None:
+            cap = min(cap, profile["order_budget"])
+        filters = Filters(max_price=int(cap)//quantity_each, max_eta_minutes=max_eta_minutes, min_spice=min_spice, limit=25)
         groups = catalogue(conn, profile, filters)["restaurants"]
         options = []
         for group in groups:

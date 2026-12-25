@@ -1,38 +1,153 @@
 import { useEffect, useRef, useState } from "react";
 import { Brand, ProfileFields, fields } from "./shared";
-import { api, request, events } from "./api";
+import { api, request, events, fetchDishImages, normalizeDishName, dishPhotoUrl } from "./api";
 
-function Dishes({ rows, add, busy }) {
+function displayName(name = "") {
+  return name.replace(/(?:\s*\((?:regular|special|combo|large)\))+$/i, "").trim();
+}
+
+function DishChoice({ name, choices, add, busy }) {
+  const [selected, setSelected] = useState(choices[0].id);
+  const dish = choices.find((d) => d.id === selected) || choices[0];
+  const [failed, setFailed] = useState(false);
+  const [image, setImage] = useState(null);
+  const visual = useRef(null);
+  useEffect(() => {
+    let active = true;
+    const load = () => fetchDishImages([name], (images) => {
+      if (active) setImage(images[normalizeDishName(name)] || null);
+    });
+    if (!("IntersectionObserver" in window)) {
+      load();
+      return () => { active = false; };
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        load();
+      }
+    }, { rootMargin: "200px" });
+    if (visual.current) observer.observe(visual.current);
+    return () => { active = false; observer.disconnect(); };
+  }, [name]);
+  const url = dishPhotoUrl(image?.url);
   return (
-    <div className="dishes">
-      {rows.map((d) => (
-        <article key={d.id}>
-          <div>
-            <strong>{d.name}</strong>
-            <small>
-              {d.veg_type} Â· {d.eta_minutes} min Â· spice {d.spice_level}/5
-            </small>
-            <small>
-              {d.allergens.length
-                ? "Contains " + d.allergens.join(", ")
-                : "No listed allergens"}
-            </small>
-          </div>
-          <div>
-            â‚¹{d.price}{" "}
-            <button
-              disabled={busy}
-              aria-label={"Add " + d.name}
-              onClick={() => add(d.id)}
-            >
-              +
-            </button>
-          </div>
-        </article>
+    <article className="dish-choice">
+      <figure className="dish-visual" ref={visual}>
+        <img
+          className="dish-photo"
+          src={url && !failed ? url : "/images/food-illustration.svg"}
+          alt={url && !failed ? name : "Food illustration"}
+          onError={() => setFailed(true)}
+          loading="lazy"
+        />
+        {url && !failed && image?.credit_name && image?.credit_url && (
+          <figcaption>
+            <a href={image.credit_url} target="_blank" rel="noreferrer">
+              Photo by {image.credit_name} on Unsplash
+            </a>
+          </figcaption>
+        )}
+      </figure>
+      <div className="dish-details">
+        <strong>{name}</strong>
+        <small>{dish.allergens?.length ? "Contains " + dish.allergens.join(", ") : "No listed allergens"}</small>
+        <label>
+          Restaurant
+          <select aria-label={"Restaurant for " + name} value={dish.id} onChange={(e) => setSelected(e.target.value)}>
+            {choices.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.restaurantName} · ₹{option.price} · {option.eta_minutes} min
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <button className="primary" disabled={busy} onClick={() => add(dish.id, name)}>
+        Add
+      </button>
+    </article>
+  );
+}
+
+function Dishes({ rows = [], restaurants = [], restaurantName, add, busy }) {
+  const all = [
+    ...rows.map((d) => ({ ...d, restaurantName: restaurantName || d.restaurant_id })),
+    ...restaurants.flatMap((r) => (r.matching_dishes || []).map((d) => ({
+      ...d, restaurantName: r.name,
+    }))),
+  ];
+  const groups = new Map();
+  for (const dish of all) {
+    const name = displayName(dish.name);
+    const key = name.toLowerCase();
+    if (!groups.has(key)) groups.set(key, { name, choices: [] });
+    const choices = groups.get(key).choices;
+    if (!choices.some((d) => d.restaurant_id === dish.restaurant_id)) choices.push(dish);
+  }
+  return (
+    <div className="dish-list">
+      {[...groups.entries()].map(([key, group]) => (
+        <DishChoice key={key} {...group} add={add} busy={busy} />
       ))}
     </div>
   );
 }
+
+function OrderPreferences({ cart, busy, save, cancel }) {
+  const [diet, setDiet] = useState(cart?.order_diet || "");
+  const [budget, setBudget] = useState(cart?.max_total ?? "");
+  const [unlimited, setUnlimited] = useState(cart?.preferences_set && cart.max_total == null);
+  return (
+    <form className="order-preferences" onSubmit={(e) => {
+      e.preventDefault();
+      save({ diet, max_total: unlimited ? null : Number(budget) });
+    }}>
+      <h3>Set preferences for this order</h3>
+      <p>Choose your diet and budget before browsing or asking Genie.</p>
+      <div className="preference-fields">
+        <label>Diet
+          <select required value={diet} onChange={(e) => setDiet(e.target.value)}>
+            <option value="" disabled>Select a diet</option>
+            <option value="veg">Vegetarian</option>
+            <option value="nonveg">Vegetarian and non vegetarian</option>
+            <option value="eggetarian">Vegetarian and eggs</option>
+            <option value="jain">Jain</option>
+          </select>
+        </label>
+        <label>Budget (₹)
+          <input type="number" min="0" max="2147483647" step="1" required={!unlimited}
+            disabled={unlimited} value={budget} onChange={(e) => setBudget(e.target.value)} />
+        </label>
+      </div>
+      <label className="check"><input type="checkbox" checked={!!unlimited}
+        onChange={(e) => setUnlimited(e.target.checked)} /> No budget limit</label>
+      <div className="actions">
+        <button className="primary" disabled={busy}>Save order preferences</button>
+        {cancel && <button type="button" onClick={cancel}>Cancel</button>}
+      </div>
+    </form>
+  );
+}
+
+const stages = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
+function TrackingTimeline({ status, timeline = [] }) {
+  const index = stages.indexOf(status);
+  return (
+    <ol className="tracking-timeline" aria-label="Order status timeline">
+      {stages.map((stage, i) => (
+        <li key={stage} className={i <= index ? "complete" : ""} aria-current={i === index ? "step" : undefined}>
+          <span>{stage.replaceAll("_", " ").toLowerCase()}</span>
+          {timeline.find((entry) => entry.status === stage)?.at && <small>
+            {new Date(timeline.find((entry) => entry.status === stage).at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+          </small>}
+        </li>
+      ))}
+      {status === "CANCELLED" && <li className="complete">Cancelled</li>}
+    </ol>
+  );
+}
+
 export default function Dashboard() {
   const [tab, setTab] = useState(
       location.pathname === "/orders"
@@ -55,9 +170,16 @@ export default function Dashboard() {
     [track, setTrackedOrder] = useState(null),
     [status, setOrderStatus] = useState(""),
     [voice, setSpeakReplies] = useState(false),
-    [listening, setListening] = useState(false);
+    [listening, setListening] = useState(false),
+    [liveTranscript, setLiveTranscript] = useState(""),
+    [notice, setNotice] = useState(""),
+    [placedOrder, setPlacedOrder] = useState(null),
+    [timeline, setTimeline] = useState([]),
+    [editingPreferences, setEditingPreferences] = useState(false),
+    [menuRestaurant, setMenuRestaurant] = useState("");
   const cid = useRef(sessionStorage.getItem("conversation")),
     rec = useRef(null),
+    baseTranscript = useRef(""),
     last = useRef(null),
     lock = useRef(false);
   async function refresh() {
@@ -103,6 +225,8 @@ export default function Dashboard() {
           ),
           (e) => {
             setOrderStatus(e.order.status);
+            setTimeline(e.order.timeline || []);
+            setPlacedOrder((old) => old?.order_id === track ? { ...old, status: e.order.status } : old);
             setOrders((old) =>
               old.map((o) => (o.order_id === track ? { ...o, ...e.order } : o)),
             );
@@ -122,33 +246,67 @@ export default function Dashboard() {
     try {
       await fn();
     } catch (e) {
+      setNotice("");
       setError(e.message);
     } finally {
       lock.current = false;
       setBusy(false);
     }
   }
-  function edit(path, method, data) {
+  function edit(path, method, data, note = "") {
     return act(async () => {
       setCart(await api(path, method, data));
       setPreview(null);
+      if (note) {
+        setPlacedOrder(null);
+        setTrackedOrder(null);
+        setTimeline([]);
+        setNotice(note);
+      }
     });
   }
-  const add = (id) => edit("/cart/items", "POST", { dish_id: id });
+  const add = (id, name) =>
+    edit(
+      "/cart/items",
+      "POST",
+      { dish_id: id },
+      name ? `Added ${name} to cart.` : "Added to cart.",
+    );
   function listen() {
     const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Speech) return;
     if (listening) {
-      rec.current.stop();
+      rec.current?.stop();
       return;
     }
+    const existing = msg;
+    baseTranscript.current =
+      existing && !/\s$/.test(existing) ? existing + " " : existing;
+    setLiveTranscript("");
+    setError("");
     const r = new Speech();
     rec.current = r;
     r.lang = "en-IN";
-    r.onresult = (e) => setMessage(e.results[0][0].transcript);
-    r.onend = () => setListening(false);
-    r.onerror = () => {
+    r.continuous = true;
+    r.interimResults = true;
+    r.onresult = (e) => {
+      const parts = [];
+      for (let i = 0; i < e.results.length; i++) {
+        const transcript = e.results[i][0].transcript.trim();
+        if (transcript) parts.push(transcript);
+      }
+      const sessionText = parts.join(" ");
+      setLiveTranscript(sessionText);
+      setMessage(baseTranscript.current + sessionText);
+    };
+    r.onend = () => {
       setListening(false);
+      setLiveTranscript("");
+    };
+    r.onerror = (e) => {
+      if (e.error === "no-speech" || e.error === "aborted") return;
+      setListening(false);
+      setLiveTranscript("");
       setError("Microphone unavailable. Type your request below.");
     };
     try {
@@ -156,10 +314,11 @@ export default function Dashboard() {
       setListening(true);
     } catch {
       setListening(false);
+      setLiveTranscript("");
     }
   }
   function send(text) {
-    if (!text.trim()) return;
+    if (!text.trim() || !cart?.preferences_set) return;
     return act(async () => {
       let reply = "",
         logs = [];
@@ -191,7 +350,16 @@ export default function Dashboard() {
           }
           if (e.type === "tool_result") {
             logs[logs.length - 1] = { tool: e.name, result: e.result };
-            if (e.result.order_id) setTrackedOrder(e.result.order_id);
+            if (e.name === "place_order" && e.result.order_id) {
+              setTimeline([]);
+              setTrackedOrder(null);
+              setOrderStatus(e.result.status || "PLACED");
+              setPlacedOrder({
+                order_id: e.result.order_id,
+                total: e.result.total,
+                status: e.result.status || "PLACED",
+              });
+            }
             update();
           }
           if (e.type === "message_delta" || e.type === "error") {
@@ -207,6 +375,24 @@ export default function Dashboard() {
       } finally {
         await refresh();
       }
+    });
+  }
+  function trackOrder(order) {
+    setPlacedOrder(order);
+    setOrderStatus(order.status || "PLACED");
+    setTimeline(order.timeline || []);
+    setTrackedOrder(order.order_id);
+    requestAnimationFrame(() => document.getElementById("order-tracking")?.scrollIntoView({ block: "nearest" }));
+  }
+  function savePreferences(values) {
+    act(async () => {
+      setCart(await api("/cart/preferences", "PATCH", values));
+      setPreview(null);
+      setEditingPreferences(false);
+      setNotice("Order preferences saved.");
+      setPlacedOrder(null);
+      setTrackedOrder(null);
+      setTimeline([]);
     });
   }
   const select = (t) => {
@@ -245,9 +431,47 @@ export default function Dashboard() {
           ))}
         </div>
         {error && <p role="alert">{error}</p>}
+        {placedOrder && !track && (
+          <div className="success-banner" role="status">
+            <span>
+              Order placed!{" "}
+              {placedOrder.total != null ? `Total ₹${placedOrder.total} · ` : ""}
+              ID {String(placedOrder.order_id).slice(0, 8)} ·{" "}
+              {placedOrder.status || "PLACED"}
+            </span>
+            <div className="banner-actions">
+              <button type="button" onClick={() => trackOrder(placedOrder)}>
+                Track order
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss order confirmation"
+                onClick={() => setPlacedOrder(null)}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
+        {notice && !placedOrder && (
+          <p className="notice" role="status">
+            {notice}
+          </p>
+        )}
         <div className="columns">
-          <section className="panel">
-            {tab === "Genie" && (
+          <section className="panel main-panel">
+            {cart && (tab === "Genie" || tab === "Explore") && (
+              !cart.preferences_set || editingPreferences ? (
+                <OrderPreferences key={String(cart.order_diet) + editingPreferences} cart={cart} busy={busy}
+                  save={savePreferences} cancel={cart.preferences_set ? () => setEditingPreferences(false) : null} />
+              ) : (
+                <div className="order-summary">
+                  <span>{cart.order_diet} · {cart.max_total == null ? "No budget limit" : "Budget ₹" + cart.max_total}</span>
+                  <button onClick={() => setEditingPreferences(true)}>Change preferences</button>
+                </div>
+              )
+            )}
+            {tab === "Genie" && (cart?.preferences_set || placedOrder) && !editingPreferences && (
               <>
                 <div className="panelhead">
                   <h3>Chat with Genie</h3>
@@ -265,30 +489,26 @@ export default function Dashboard() {
                 <div className="thread">
                   {!chat.length && (
                     <p>
-                      Tell me what youâ€™d like to eat, how much youâ€™d like to
+                      Tell me what you’d like to eat, how much you’d like to
                       spend, or ask me to build a meal combo.
                     </p>
                   )}
                   {chat.map((m, i) => (
                     <div className={"bubble " + m.role} key={i}>
                       <small>{m.role === "user" ? "You" : "Genie"}</small>
-                      {m.text || "Thinkingâ€¦"}
+                      {m.text || "Thinking…"}
                       {m.logs?.map((l, j) => (
                         <div key={j}>
                           <small className="trace">
-                            {l.tool.replaceAll("_", " ")} {l.result ? "âœ“" : "â€¦"}
+                            {l.tool.replaceAll("_", " ")} {l.result ? "✓" : "…"}
                           </small>
-                          {l.result?.restaurants?.map((r) => (
-                            <Dishes
-                              key={r.id}
-                              rows={r.matching_dishes}
-                              add={add}
-                              busy={busy}
-                            />
-                          ))}
+                          {l.result?.restaurants && (
+                            <Dishes restaurants={l.result.restaurants} add={add} busy={busy} />
+                          )}
                           {l.result?.dishes && (
                             <Dishes
                               rows={l.result.dishes}
+                              restaurantName={l.result.restaurant_name || l.result.restaurant_id}
                               add={add}
                               busy={busy}
                             />
@@ -296,10 +516,10 @@ export default function Dashboard() {
                           {l.result?.combos?.map((combo) => (
                             <article key={combo.restaurant_id}>
                               <strong>
-                                {combo.dishes.map((d) => d.name).join(" + ")}
+                                {combo.dishes.map((d) => displayName(d.name)).join(" + ")}
                               </strong>
                               <p>
-                                {combo.quantity_each} each Â· â‚¹{combo.total} Â·{" "}
+                                {combo.quantity_each} each · ₹{combo.total} ·{" "}
                                 {combo.eta_minutes} min
                               </p>
                               <button
@@ -315,6 +535,8 @@ export default function Dashboard() {
                                       }),
                                     );
                                     setPreview(null);
+                                    setPlacedOrder(null);
+                                    setNotice("Combo added to cart.");
                                   })
                                 }
                               >
@@ -329,11 +551,38 @@ export default function Dashboard() {
                   <div ref={last} />
                 </div>
                 {track && (
-                  <p role="status">Order update Â· {status || "Connectingâ€¦"}</p>
+                  <p role="status">Order update · {status || "Connecting…"}</p>
+                )}
+                {listening && (
+                  <div className="voice-panel" role="status" aria-live="polite">
+                    <div className="voice-orb-wrap">
+                      <span className="voice-ring r1" />
+                      <span className="voice-ring r2" />
+                      <span className="voice-ring r3" />
+                      <div className="voice-orb" />
+                    </div>
+                    <div className="voice-label">Listening…</div>
+                    {liveTranscript && (
+                      <div className="voice-transcript">{liveTranscript}</div>
+                    )}
+                    <div className="voice-bars" aria-hidden="true">
+                      {Array.from({ length: 18 }).map((_, idx) => (
+                        <span key={idx} />
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="voice-stop"
+                      onClick={listen}
+                    >
+                      Done listening
+                    </button>
+                  </div>
                 )}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    if (listening) rec.current?.stop();
                     send(msg);
                   }}
                 >
@@ -342,16 +591,21 @@ export default function Dashboard() {
                     onChange={(e) => setMessage(e.target.value)}
                     maxLength={2500}
                     required
-                    placeholder="Something spicy under â‚¹300â€¦"
+                    placeholder="Something spicy under ₹300…"
                     aria-label="Message Genie"
                   />
                   <div className="actions">
-                    <button className="primary" disabled={busy}>
-                      Send â†’
+                    <button className="primary" disabled={busy || !cart?.preferences_set}>
+                      Send →
                     </button>
                     {(window.SpeechRecognition ||
                       window.webkitSpeechRecognition) && (
-                      <button type="button" onClick={listen}>
+                      <button
+                        type="button"
+                        className={"voice-btn" + (listening ? " active" : "")}
+                        onClick={listen}
+                      >
+                        <span className="mic-dot" aria-hidden="true" />
                         {listening ? "Stop recording" : "Dictate"}
                       </button>
                     )}
@@ -369,7 +623,7 @@ export default function Dashboard() {
                 </form>
               </>
             )}
-            {tab === "Explore" && (
+            {tab === "Explore" && cart?.preferences_set && !editingPreferences && (
               <>
                 <h3>Explore restaurants</h3>
                 <form
@@ -379,12 +633,17 @@ export default function Dashboard() {
                     act(async () => {
                       setMatches(
                         (
-                          await api(
-                            "/restaurants?query=" + encodeURIComponent(query),
-                          )
+                          await api("/restaurants?" + new URLSearchParams({
+                            query: /\bspicy\b/i.test(query)
+                              ? query.replace(/\b(?:spicy|food|foods|dish|dishes|something|options)\b/gi, " ").trim().replace(/\s+/g, " ")
+                              : query.trim(),
+                            ...(/\bspicy\b/i.test(query) ? { min_spice: "3" } : {}),
+                            limit: "25",
+                          }).toString())
                         ).restaurants,
                       );
                       setMenu(null);
+                      setMenuRestaurant("");
                     });
                   }}
                 >
@@ -399,33 +658,25 @@ export default function Dashboard() {
                   </button>
                 </form>
                 {matches?.length === 0 && <p>No compatible dishes found.</p>}
-                {matches?.map((r) => (
-                  <div key={r.id} className="restaurant">
-                    <h3>{r.name}</h3>
-                    <small>
-                      {r.cuisine} Â· â˜… {r.rating}
-                    </small>
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        act(async () =>
-                          setMenu(await api("/restaurants/" + r.id + "/menu")),
-                        )
-                      }
-                    >
-                      View menu
-                    </button>
-                    <Dishes
-                      rows={
-                        menu?.restaurant_id === r.id
-                          ? menu.dishes
-                          : r.matching_dishes
-                      }
-                      add={add}
-                      busy={busy}
-                    />
-                  </div>
-                ))}
+                {matches?.length > 0 && (
+                  <>
+                    <Dishes restaurants={matches} add={add} busy={busy} />
+                    <div className="menu-picker">
+                      <label>Browse a restaurant menu
+                        <select value={menuRestaurant} onChange={(e) => setMenuRestaurant(e.target.value)}>
+                          <option value="">Select a restaurant</option>
+                          {matches.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                        </select>
+                      </label>
+                      <button disabled={!menuRestaurant || busy} onClick={() => act(async () =>
+                        setMenu(await api("/restaurants/" + menuRestaurant + "/menu"))
+                      )}>View menu</button>
+                    </div>
+                    {menu && <Dishes rows={menu.dishes}
+                      restaurantName={matches.find((r) => r.id === menu.restaurant_id)?.name}
+                      add={add} busy={busy} />}
+                  </>
+                )}
               </>
             )}
             {tab === "Orders" && (
@@ -435,14 +686,11 @@ export default function Dashboard() {
                 {orders.map((o) => (
                   <article key={o.order_id}>
                     <strong>
-                      â‚¹{o.total} Â· {o.status}
+                      ₹{o.total} · {o.status}
                     </strong>
                     <small>{o.order_id}</small>
                     <button
-                      onClick={() => {
-                        setOrderStatus(o.status);
-                        setTrackedOrder(o.order_id);
-                      }}
+                      onClick={() => trackOrder(o)}
                     >
                       Track
                     </button>
@@ -489,17 +737,33 @@ export default function Dashboard() {
             )}
           </section>
           <aside className="panel cart">
+            {placedOrder && (
+              <section className="placed-order" id="order-tracking">
+                <div className="eyebrow">{track === placedOrder.order_id ? "ORDER TRACKING" : "ORDER PLACED"}</div>
+                <h3>Order {String(placedOrder.order_id).slice(0, 8)}</h3>
+                {placedOrder.total != null && <p>Total ₹{placedOrder.total}</p>}
+                {track === placedOrder.order_id ? (
+                  <TrackingTimeline status={status || placedOrder.status || "PLACED"} timeline={timeline} />
+                ) : (
+                  <button onClick={() => trackOrder(placedOrder)}>Track order</button>
+                )}
+              </section>
+            )}
             <div className="eyebrow">YOUR ORDER</div>
             <h3>Live cart</h3>
             {!cart ? (
-              <p>Loading cartâ€¦</p>
+              <p>Loading cart…</p>
             ) : (
               <>
-                {!cart.items.length && <p>Your cart is empty.</p>}
+                {!cart.items.length && (
+                  <p>
+                    {placedOrder ? "Your cart is ready for a new order." : "Your cart is empty."}
+                  </p>
+                )}
                 {cart.items.map((i) => (
                   <article key={i.id}>
-                    <strong>{i.name}</strong>
-                    <span>â‚¹{i.price * i.quantity}</span>
+                    <strong>{displayName(i.name)}</strong>
+                    <span>₹{i.price * i.quantity}</span>
                     <div>
                       <button
                         aria-label={"Decrease " + i.name}
@@ -514,7 +778,7 @@ export default function Dashboard() {
                           )
                         }
                       >
-                        âˆ’
+                        −
                       </button>{" "}
                       {i.quantity}{" "}
                       <button
@@ -532,7 +796,7 @@ export default function Dashboard() {
                   </article>
                 ))}
                 <p className="total">
-                  Total <b>â‚¹{cart.total}</b>
+                  Total <b>₹{cart.total}</b>
                 </p>
                 {cart.warnings.map((w) => (
                   <small key={w}>{w.replaceAll("_", " ")}</small>
@@ -541,12 +805,18 @@ export default function Dashboard() {
                   <>
                     <p>
                       {preview.items
-                        .map((i) => i.quantity + " Ã— " + i.name)
+                        .map((i) => i.quantity + " × " + displayName(i.name))
                         .join(", ")}
                     </p>
                     <p>
-                      â‚¹{preview.total} Â· {preview.eta_minutes} min
+                      ₹{preview.total} · {preview.eta_minutes} min
                     </p>
+                    {preview.status === "CONFIRM_AGAIN" && (
+                      <p className="notice">
+                        High-value order (over ₹2,000). Confirm once more to
+                        place it.
+                      </p>
+                    )}
                     <button
                       className="primary"
                       disabled={busy}
@@ -557,10 +827,21 @@ export default function Dashboard() {
                           });
                           if (r.status === "CONFIRM_AGAIN") {
                             setPreview(r);
+                            setNotice(
+                              `High-value order (₹${r.total}). Please confirm once more.`,
+                            );
                             return;
                           }
                           setPreview(null);
-                          setTrackedOrder(r.order_id);
+                          setNotice("");
+                          setOrderStatus(r.status || "PLACED");
+                          setTrackedOrder(null);
+                          setTimeline([]);
+                          setPlacedOrder({
+                            order_id: r.order_id,
+                            total: r.total,
+                            status: r.status || "PLACED",
+                          });
                           await refresh();
                         })
                       }
@@ -578,7 +859,7 @@ export default function Dashboard() {
                       act(async () => setPreview(await api("/orders/preview", "POST")))
                     }
                   >
-                    Review order â†’
+                    Review order →
                   </button>
                 )}
               </>

@@ -1,4 +1,4 @@
-﻿from typing import Literal
+from typing import Literal
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from .chat import router as chat_router
 from .auth_api import router
 from .commerce_api import router as commerce_router
+from .images_api import router as images_router
 from .mcp_server import authenticated_transport, transport
 from .config import Settings
 
@@ -30,6 +31,7 @@ def health() -> dict[str, Literal["ok"]]:
 
 app.include_router(router)
 app.include_router(commerce_router)
+app.include_router(images_router)
 app.include_router(chat_router)
 
 
