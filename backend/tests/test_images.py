@@ -1,6 +1,13 @@
 from types import SimpleNamespace
 
+import pytest
 from app import images_api
+
+
+@pytest.fixture(autouse=True)
+def offline_images(monkeypatch):
+    monkeypatch.setattr(images_api.auth_api, "rate_limit", lambda *args: None)
+    monkeypatch.setattr(images_api, "_mem_cache", {})
 
 
 def test_normalize_dish_name():

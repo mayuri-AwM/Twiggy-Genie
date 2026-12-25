@@ -5,6 +5,42 @@ import { Brand, ProfileFields, fields } from "./shared";
 import Dashboard from "./dashboard";
 import "./styles.css";
 
+// Rotate a small set of Unsplash photos without exposing a key or calling search.
+const foodPhotos = [
+  "1565299624946-b28f40a0ae38",
+  "1546069901-ba9599a7e63c",
+  "1565557623262-b51c2513a641",
+  "1473093295043-cdd812d0e601",
+  "1547592180-85f173990554",
+  "1603894584373-5ac82b2ae398",
+];
+
+function nextFoodPhoto() {
+  let recent = [];
+  try {
+    const stored = JSON.parse(localStorage.getItem("twiggy.foodPhotos"));
+    if (Array.isArray(stored)) recent = stored.slice(-4);
+  } catch { /* Storage can be disabled in private browsing. */ }
+  const choices = foodPhotos.filter((id) => !recent.includes(id));
+  const id = choices[Math.floor(Math.random() * choices.length)];
+  try {
+    localStorage.setItem("twiggy.foodPhotos", JSON.stringify([...recent, id]));
+  } catch { /* The photo still works without storage. */ }
+  return id;
+}
+
+function FoodPhoto() {
+  const [id, setId] = useState(nextFoodPhoto);
+  return (
+    <img
+      src={id ? "https://images.unsplash.com/photo-" + id + "?auto=format&fit=crop&w=1200&q=82" : "/images/harvest-bowl.jpg"}
+      alt=""
+      referrerPolicy="no-referrer"
+      onError={id ? () => setId(null) : undefined}
+    />
+  );
+}
+
 function Header() {
   return (
     <header>
@@ -47,10 +83,7 @@ function Landing() {
             </div>
           </div>
           <figure>
-            <img
-              src="/images/harvest-bowl.jpg"
-              alt="A colorful bowl of fresh vegetables and grains"
-            />
+            <FoodPhoto />
             <figcaption>
               <span className="dot" /> The Genie kitchen
             </figcaption>
@@ -133,7 +166,7 @@ function Auth({ signup }) {
       <main className="auth">
         <div className="auth-card">
           <aside className="auth-media">
-            <img src="/images/harvest-bowl.jpg" alt="Fresh vegetable bowl" />
+            <FoodPhoto />
           </aside>
           <form
             className="auth-form"
@@ -143,14 +176,13 @@ function Auth({ signup }) {
               B(true);
               E("");
               try {
-                const r = await api(
+                await api(
                   signup ? "/auth/signup" : "/auth/login",
                   "POST",
                   data,
                 );
                 sessionStorage.clear();
-                sessionStorage.setItem("session", r.token);
-                location.assign("/dashboard");
+                location.assign(signup ? "/login?registered=1" : "/dashboard");
               } catch (err) {
                 E(err.message);
               } finally {
@@ -165,7 +197,9 @@ function Auth({ signup }) {
             <p>
               {signup
                 ? "Create your account and delivery profile."
-                : "Sign in to your kitchen."}
+                : new URLSearchParams(location.search).has("registered")
+                  ? "If the address was available, your account is ready. Please sign in."
+                  : "Sign in to your kitchen."}
             </p>
             <div className="grid">
               <label className="wide">
@@ -208,10 +242,6 @@ function Auth({ signup }) {
 const path = location.pathname;
 function App() {
   if (["/dashboard", "/app", "/profile", "/orders"].includes(path)) {
-    if (!sessionStorage.getItem("session")) {
-      location.replace("/login");
-      return null;
-    }
     return <Dashboard />;
   }
   if (["/register", "/signup", "/login"].includes(path))

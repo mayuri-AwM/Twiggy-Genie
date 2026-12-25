@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import text
 
+from app.config import Settings
 from app.db import get_engine
 from app.profile_types import CENTERS, EvalProfile, Login, Profile, ProfilePatch, Signup, Token
 from app.security import create_token, passwords, resolve_token, signing_key, unauthorized
@@ -25,33 +26,90 @@ def dummy_hash():
     return passwords.hash(secrets.token_urlsafe(32))
 
 
-def rate_limit(route, client, limit):
-    # Only trust the immediate peer. Deploy behind a correctly configured proxy.
-    bucket = hmac.new(signing_key().encode(), f"{route}:{client}".encode(), hashlib.sha256).hexdigest()
+def rate_limit(route, client, limit, seconds=60):
+    check_limits((route, client, limit, seconds))
+
+
+def check_limits(*windows):
+    # Reserve all budgets together. A failed reservation rolls back the others.
     with engine().begin() as conn:
         conn.execute(text("DELETE FROM auth_rate_limits WHERE resets_at <= now()"))
-        allowed = conn.scalar(text("""
-            INSERT INTO auth_rate_limits VALUES (:bucket, 1, now() + interval '1 minute')
-            ON CONFLICT (bucket) DO UPDATE SET attempts = auth_rate_limits.attempts + 1
-            WHERE auth_rate_limits.attempts < :limit RETURNING attempts
-        """), {"bucket": bucket, "limit": limit})
-    if allowed is None:
-        raise HTTPException(429, "Try again shortly.", headers={"Retry-After": "60"})
+        for window in windows:
+            reserve(conn, *window)
+
+
+def reserve(conn, route, client, limit, seconds):
+    bucket = hmac.new(signing_key().encode(), f"{route}:{client}".encode(), hashlib.sha256).hexdigest()
+    allowed = conn.scalar(text("""
+        INSERT INTO auth_rate_limits VALUES (:bucket, 1, now() + :seconds * interval '1 second')
+        ON CONFLICT (bucket) DO UPDATE SET attempts = auth_rate_limits.attempts + 1
+        WHERE auth_rate_limits.attempts < :limit RETURNING attempts
+    """), {"bucket": bucket, "limit": limit, "seconds": seconds})
+    if allowed is None or limit < 1:
+        raise HTTPException(429, "Request limit reached. Try again later.",
+                            headers={"Retry-After": str(seconds)})
 
 
 def limit_request(request, limit):
     rate_limit(request.url.path, request.client.host if request.client else "unknown", limit)
 
 
-def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> UUID:
-    if not credentials:
+COOKIE = "twiggy_session"
+
+
+def session_digest(token):
+    # Bind revocation to the signed header and payload, including the random jti.
+    return hashlib.sha256(token.rsplit(".", 1)[0].encode()).hexdigest()
+
+
+def active_user(token: str) -> UUID:
+    owner = resolve_token(token)
+    with engine().connect() as conn:
+        if conn.scalar(text("SELECT 1 FROM revoked_sessions WHERE digest=:digest"),
+                       {"digest": session_digest(token)}):
+            raise unauthorized()
+    return owner
+
+
+def check_browser(request):
+    # A same-origin fetch must supply a non-simple header. Reject other origins
+    # even when a caller can cause a browser to send ambient credentials.
+    origin = request.headers.get("origin")
+    if request.headers.get("x-twiggy-client") != "web" or (
+        origin and origin != Settings().frontend_origin.rstrip("/")
+    ):
+        raise HTTPException(403, "Untrusted browser request.")
+
+
+def access_token(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> str:
+    if credentials:
+        return credentials.credentials
+    token = request.cookies.get(COOKIE)
+    if not token or "authorization" in request.headers:
         raise unauthorized()
-    return resolve_token(credentials.credentials)
+    check_browser(request)
+    return token
+
+
+def current_user(token: str = Depends(access_token)) -> UUID:
+    return active_user(token)
+
+
+@router.post("/auth/logout")
+def logout(response: Response, token: str = Depends(access_token), owner=Depends(current_user)):
+    with engine().begin() as conn:
+        conn.execute(text("DELETE FROM revoked_sessions WHERE expires_at <= now()"))
+        conn.execute(text("""
+            INSERT INTO revoked_sessions VALUES (:digest, now() + interval '1 hour')
+            ON CONFLICT DO NOTHING
+        """), {"digest": session_digest(token)})
+    response.delete_cookie(COOKIE, path="/api", httponly=True, samesite="strict",
+                           secure=Settings().frontend_origin.startswith("https://"))
+    return {"signed_out": True}
 
 
 def register(profile, email=None, password_hash=None):
     user_id = uuid4()
-    token = create_token(user_id)
     lat, lng = CENTERS[profile.city]
     with engine().begin() as conn:
         inserted = conn.scalar(text("""
@@ -60,7 +118,7 @@ def register(profile, email=None, password_hash=None):
             ON CONFLICT (email) DO NOTHING RETURNING id
         """), {"id": user_id, "email": email, "hash": password_hash, "eval": email is None})
         if inserted is None:
-            raise HTTPException(409, "Unable to register with these details.")
+            return None
         conn.execute(text("""
             INSERT INTO profiles (user_id, city, diet, allergens, default_budget, address, lat, lng, order_preferences_required)
             VALUES (:id, :city, :diet, CAST(:allergens AS jsonb), :budget, :address, :lat, :lng, :require_preferences)
@@ -70,26 +128,37 @@ def register(profile, email=None, password_hash=None):
                "lng": getattr(profile, "lng", lng), "require_preferences": email is not None})
         conn.execute(text("INSERT INTO carts (id, user_id) VALUES (:id, :owner)"),
                      {"id": uuid4(), "owner": user_id})
-    return Token(token=token)
+    return user_id
 
 
 @router.post("/eval/token", response_model=Token)
 def eval_token(profile: EvalProfile, request: Request):
+    key = Settings().eval_api_key
+    expected = key.get_secret_value().encode() if key else b""
+    if len(expected) < 32:
+        raise HTTPException(403, "Evaluator access is disabled.")
+    if not hmac.compare_digest(request.headers.get("x-eval-key", "").encode(), expected):
+        raise unauthorized()
     limit_request(request, 60)
-    return register(profile)
+    return Token(token=create_token(register(profile)))
 
 
-@router.post("/auth/signup", response_model=Token, status_code=201)
+@router.post("/auth/signup", status_code=202)
 def signup(data: Signup, request: Request):
     limit_request(request, 10)
-    return register(data, data.email.casefold(), passwords.hash(data.password.get_secret_value()))
+    register(data, data.email.casefold(), passwords.hash(data.password.get_secret_value()))
+    return {"message": "If the address was available, your account is ready. Please sign in."}
 
 
-@router.post("/auth/login", response_model=Token)
-def login(data: Login, request: Request):
-    limit_request(request, 15)
+@router.post("/auth/login")
+def login(data: Login, request: Request, response: Response):
+    browser = "x-twiggy-client" in request.headers
+    if browser:
+        check_browser(request)
     email = data.email.casefold()
-    rate_limit("login-account", email, 15)
+    # The deployment proxy must supply a trusted peer address.
+    peer = request.client.host if request.client else "unknown"
+    check_limits(("login", peer, 15, 60), ("login-pair", f"{peer}:{email}", 6, 60))
     with engine().connect() as conn:
         row = conn.execute(text("""
             SELECT id, password_hash FROM users WHERE email=:email AND NOT is_eval_user
@@ -100,7 +169,12 @@ def login(data: Login, request: Request):
         raise unauthorized() from None
     if not row:
         raise unauthorized()
-    return Token(token=create_token(row.id))
+    token = create_token(row.id)
+    if browser:
+        response.set_cookie(COOKIE, token, path="/api", max_age=3600, httponly=True,
+                            secure=Settings().frontend_origin.startswith("https://"), samesite="strict")
+        return {"signed_in": True}
+    return Token(token=token)
 
 
 @router.get("/profile", response_model=Profile)

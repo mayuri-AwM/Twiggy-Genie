@@ -1,21 +1,20 @@
-const base = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(
-  /\/$/,
-  "",
-);
+// Clear credentials left behind by the previous browser client.
+sessionStorage.removeItem("session");
+
 export async function request(path, method = "GET", data, signal) {
-  const token = sessionStorage.getItem("session");
-  const res = await fetch(base + "/api" + path, {
+  const res = await fetch("/api" + path, {
+    credentials: "same-origin",
     method,
     signal,
     headers: {
       ...(data && { "Content-Type": "application/json" }),
-      ...(token && { Authorization: "Bearer " + token }),
+      "X-Twiggy-Client": "web",
     },
     body: data ? JSON.stringify(data) : undefined,
   });
   if (!res.ok) {
     const e = await res.json().catch(() => ({}));
-    if (res.status === 401 && token) {
+    if (res.status === 401 && path !== "/auth/login") {
       sessionStorage.clear();
       location.assign("/login");
     }

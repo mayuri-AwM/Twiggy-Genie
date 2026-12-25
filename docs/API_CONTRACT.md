@@ -6,23 +6,24 @@ GET /health is public and returns {"status":"ok"}. It checks only the API proces
 
 ## Authentication and profile
 
-Protected requests use Authorization: Bearer <token>. Access tokens expire after one hour. Use HTTPS in deployment. API responses use Cache-Control: no-store.
+External clients use `Authorization: Bearer <token>`. Browser clients use same-origin `/api` requests with `X-Twiggy-Client: web` and an HttpOnly, SameSite=Strict cookie scoped to `/api`. HTTPS deployments set Secure. Browser requests with an Origin must match FRONTEND_ORIGIN. Access tokens expire after one hour. Use HTTPS in deployment. API responses use Cache-Control: no-store.
 
 | Route | Input | Success |
 |---|---|---|
-| POST /api/eval/token | diet, allergens, city, budget | 200 with a single token field |
-| POST /api/auth/signup | city, allergens, email, password (12–128 characters), address, lat, lng | 201 with token |
-| POST /api/auth/login | email, password | 200 with token |
+| POST /api/eval/token | X-Eval-Key header plus diet, allergens, city, budget | 200 with a single token field |
+| POST /api/auth/signup | city, allergens, email, password (12–128 characters), address, lat, lng | 202 with the same message for both new and existing addresses. Sign in separately |
+| POST /api/auth/login | email, password | 200 with token for external clients, or a cookie and signed_in for web |
+| POST /api/auth/logout | active session | 200 with signed_out. Revokes this token for REST and MCP |
 | GET /api/profile | bearer token | caller's city, diet, allergens, budget, address, lat, lng |
 | PATCH /api/profile | bearer token and changed profile fields | updated profile |
 
 Each eval request creates a fresh independent user and empty cart. Supported diets are veg, jain, eggetarian and nonveg. Use one of the six catalogue cities. Eval users start at documented city centers in app/profile_types.py. Budget is a nonnegative INR amount with up to two decimal places. Coordinates must be updated together. Profile edits increment the profile version and expire existing previews.
 
-Malformed bodies return 422 without echoing their contents. Missing or invalid credentials return 401. Duplicate signup returns 409. Rate limits return 429 with Retry-After. Database windows are 10 signups, 15 logins and 60 eval-token requests per minute per peer IP; login also has a 15-attempt per-email window. Configure trusted proxies carefully so peer IPs are accurate.
+Malformed bodies return 422 without echoing their contents. Missing or invalid credentials return 401. Evaluator provisioning returns 403 when EVAL_API_KEY is absent or shorter than 32 bytes. Use a private key for trusted evaluators only. Rate limits return 429 with Retry-After. Database windows are 10 signups, 15 logins and 60 eval-token requests per minute per peer IP. Login also allows six attempts per peer and email pair per minute. Configure trusted proxies carefully so peer IPs are accurate.
 
 ## Commerce
 
-All routes below require a bearer token. Amounts are INR. Item prices come from the stored catalogue and totals have no added fees.
+All commerce routes require authentication. Amounts are INR. Item prices come from the stored catalogue and totals have no added fees.
 
 | Method and route | Request and behavior |
 |---|---|
@@ -33,8 +34,8 @@ All routes below require a bearer token. Amounts are INR. Item prices come from 
 | PATCH /api/cart/items/{dish_id} | Set quantity (1–999). |
 | DELETE /api/cart/items/{dish_id} | Remove the line. |
 | POST /api/cart/items/{dish_id}/swap | replacement_dish_id; moves the entire quantity atomically. |
-| PATCH /api/cart/preferences | diet and max_total (integer INR or null). Sets preferences for this order and invalidates previews. |
-| PATCH /api/cart/budget | Set max_total, or null to clear it. Profile budget still applies. |
+| PATCH /api/cart/preferences | diet and max_total (integer INR or null). Saves choices for this and future orders and invalidates previews. |
+| PATCH /api/cart/budget | Set max_total, or null to clear it. Also updates a previously saved order budget. |
 | POST /api/combos | first_dish_id, second_dish_id, quantity_each, max_total; add both dishes atomically. |
 | POST /api/orders/preview | Optional max_total. Returns itemized cart, total, ETA, confirmation_id, expiry and stage. |
 | POST /api/orders | Required confirmation_id. Returns order ID or CONFIRM_AGAIN with a new ID when total exceeds INR 2,000. A fresh explicit yes is required for each confirmation. |
@@ -83,14 +84,20 @@ POST /api/chat/stream requires authentication and accepts {"conversation_id": "<
 
 The server discovers MCP tools over authenticated HTTP and provides the safe subset to Gemini. The user must request a fresh preview and explicitly say yes before placement. A bare yes without a pending preview does not place an order. Conversations are user-scoped and reject concurrent turns.
 
+Gemini can request a cancellation review. The server checks the owned order with track_order and asks for the exact reply "confirm cancellation" on the next turn in that conversation within 45 seconds. Any intervening turn clears the request. The commerce cancellation window still applies. User-directed REST and external MCP cancellation keep their existing signatures.
+
+POST /api/images/dishes accepts up to 60 catalogue names of at most 120 characters each in a 32 KiB body. Unknown normalized keys return 422. Each user has 30 batches per minute. Unsplash lookups share 50 requests per hour including fallbacks. Memory entries expire in 15 minutes and database entries age out of reads after 7 days.
+
 GET /api/orders/{order_id}/stream requires authentication and emits order_status events containing the current order while its status changes. It stops at DELIVERED or CANCELLED. Orders are owner-scoped.
 
 GET /api/chat/{conversation_id}/messages requires authentication and returns up to the latest 40 persisted messages (role, content, tool events) for an owned conversation.
 
 ## Gemini and deployment limits
 
+Chat allows 30 turns per user per minute. Each Gemini generation, including tool follow-ups, counts toward GEMINI_USER_RPM (24), GEMINI_GLOBAL_RPM (120) and GEMINI_GLOBAL_DAILY (1500 per 24 hours). Limits are shared across workers through PostgreSQL. Exhaustion returns 429 before streaming or an error event during a stream. Confirmation turns do not require a model generation.
+
 GEMINI_API_KEY and LLM_MODEL are private backend settings. Missing settings return 503. Provider errors return a generic error event; HTTP 429 is reported as a request-limit message. The application does not guarantee provider quota or free-tier availability; those limits depend on the selected Google project, model and current Google account terms. Check the Google AI Studio / Gemini API quota page for the active project. Deployment checks require the configured public Render and Vercel URLs; local checks do not establish public availability.
 
 ## Order preferences
 
-The dashboard asks for diet and budget before browsing or chatting. These choices apply to the current cart and reset after placement. Account profiles retain delivery details and allergens. Account users must set order preferences before searching or adding dishes. The MCP set_order_preferences tool provides the same choice. Older clients may still supply diet and budget at signup, but must choose again when ordering. Catalogue results group variants of a dish within each restaurant. Restaurant choices retain their own price and ETA.
+The dashboard asks for diet and budget before browsing or chatting. These choices persist across checkout and sign-in until explicitly changed. A tighter max_total supplied on an add or preview applies only to the active cart. Checkout restores the saved budget. Account profiles retain delivery details and allergens. Account users must set order preferences before searching or adding dishes. The MCP set_order_preferences tool provides the same choice. Older clients may still supply diet and budget at signup, but must choose again when ordering. Catalogue results group variants of a dish within each restaurant. Restaurant choices retain their own price and ETA.

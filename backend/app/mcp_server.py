@@ -19,7 +19,6 @@ from app.commerce_api import Quantity, Cap, DishId, current_profile
 from app.config import Settings
 from app.mcp_models import Basket, Combos, Menu, Order, Placement, Preview, Results
 from app.profile_types import Diet
-from app.security import resolve_token
 
 owner_context = ContextVar("mcp_owner")
 server = MCPServer("Twiggy Genie", log_level=None)
@@ -86,7 +85,7 @@ async def remove_from_cart(dish_id: DishId) -> Basket:
 
 @server.tool()
 async def set_order_preferences(diet: Diet, max_total: Cap | None) -> Basket:
-    """Set the user's requested diet and total budget for this order. Use null for no budget limit."""
+    """Save the user's chosen diet and budget until changed. Use null for no budget limit."""
     return await commerce(Basket, lambda c, u: Cart(c, u).preferences(diet, max_total))
 
 
@@ -169,7 +168,7 @@ async def authenticated_transport(scope, receive, send):
             scheme, _, token = auth.partition(" ")
             if scheme.lower() != "bearer":
                 raise HTTPException(401)
-            owner = resolve_token(token)
+            owner = await run_in_threadpool(auth_api.active_user, token)
         except HTTPException as exc:
             return await JSONResponse({"detail": "Authentication required"}, status_code=exc.status_code,
                                       headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)

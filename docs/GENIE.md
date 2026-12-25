@@ -1,10 +1,10 @@
 # Running Genie
 
-Start the API on `http://localhost:8000` from `backend/` and Vite on `http://localhost:5173` from `frontend/`. Apply migrations first. Configure `DATABASE_URL`, `JWT_SECRET`, `GEMINI_API_KEY`, `LLM_MODEL`, and optionally `UNSPLASH_ACCESS_KEY` in `backend/.env`. `MCP_PUBLIC_URL` should point at this backend's `/mcp` endpoint (`http://localhost:8000/mcp` locally). `VITE_API_URL` is the API origin in `frontend/.env`. Match `FRONTEND_ORIGIN` to the exact Vite or Vercel origin.
+Start the API on `http://localhost:8000` from `backend/` and Vite on `http://localhost:5173` from `frontend/`. Apply migrations first. Configure `DATABASE_URL`, `JWT_SECRET`, `GEMINI_API_KEY`, `LLM_MODEL`, and optionally `UNSPLASH_ACCESS_KEY` in `backend/.env`. `MCP_PUBLIC_URL` should point at this backend's `/mcp` endpoint (`http://localhost:8000/mcp` locally). `VITE_API_URL` is the local proxy target in `frontend/.env`. Match `FRONTEND_ORIGIN` to the exact Vite or Vercel origin.
 
 ## External MCP Clients
 
-1. Call `POST /api/eval/token` with the JSON profile from [API_CONTRACT.md](API_CONTRACT.md).
+1. Call `POST /api/eval/token` with the private X-Eval-Key header and the JSON profile from [API_CONTRACT.md](API_CONTRACT.md).
 2. Copy the returned `token` and pass it as `Authorization: Bearer <token>` in MCP Inspector or a client supporting custom headers.
 3. Select **Streamable HTTP** and connect to `http://localhost:8000/mcp`.
 
@@ -13,10 +13,10 @@ The MCP server exposes **14 typed tools**: `search_restaurants`, `get_menu`, `se
 ## Agent and Browser Walkthrough
 
 1. Open `/` to view the landing page (with hero imagery, 3-step overview, and Indian demo contact footer), or go to `/register` or `/login` (aligned split-card auth forms).
-2. After signing in, set **Order preferences** (diet and optional budget cap) for the current order before browsing **Explore** or chatting with **Genie**.
-3. **Genie**: Discovers MCP tools over authenticated HTTP and sends the safe tool subset (`SAFE_TOOLS`, excluding `place_order`) to Gemini. Streams text deltas, tool start/result traces, dish cards, combo cards, and token usage via SSE. Persists tool traces with the conversation (sending the last 16 messages and up to 3 favorites from delivered orders). A `preview_order` call ends the turn; only an explicit user confirmation (`yes`, `confirm`, etc.) consumes the stored `confirmation_id` (and > ₹2,000 orders require a second confirmation).
+2. After signing in, set **Order preferences** (diet and optional budget cap) once before browsing **Explore** or chatting with **Genie**.
+3. **Genie**: Discovers MCP tools over authenticated HTTP and sends the safe tool subset (`SAFE_TOOLS`, excluding place_order and cancel_order) to Gemini. Streams text deltas, tool start/result traces, dish cards, combo cards, and token usage via SSE. Persists tool traces with the conversation (sending the last 16 messages and up to 3 favorites from delivered orders). A `preview_order` call ends the turn; only an explicit user confirmation (`yes`, `confirm`, etc.) consumes the stored `confirmation_id` (and > ₹2,000 orders require a second confirmation).
 4. **Explore**: Auto-loads compatible dishes in your delivery city, supports tokenized multi-word search, quick cuisine chips, partial-keyword fallback suggestions when an exact search misses, and per-restaurant menu browsing.
-5. **Voice & Combos**: Clicking **Dictate** starts continuous browser speech recognition (`en-IN`) with an animated listening panel and appends new dictation to existing composer text so you can pause and resume without losing words. Press **Send** explicitly. **Speak replies** reads final responses via `speechSynthesis`. Ask Genie for a meal combo to get same-restaurant options and add them atomically via **Add combo**.
+5. **Voice & Combos**: Clicking **Speak to order** starts continuous browser speech recognition (`en-IN`) with an animated listening panel and appends new dictation to existing composer text so you can pause and resume without losing words. Press **Send** explicitly. Genie automatically reads the final reply to a voice message aloud in supported browsers. Use **Stop speaking** to interrupt. Typed messages stay silent. Ask Genie for a meal combo to get same-restaurant options and add them atomically via **Add combo**.
 6. **Cart & Live Tracking**: The sticky right column shows **Live cart** quantity controls, warnings, itemized preview, and an inline **Order placed** / **Order tracking** timeline card (`GET /api/orders/{order_id}/stream`).
 
 ## Automated Checks
@@ -32,7 +32,7 @@ $env:RUN_DB_TESTS = "1"
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-`tests/test_step4_6.py` covers authenticated MCP discovery (using `app.router.lifespan_context` with ASGI transport) and typed schemas, chat preview plus explicit confirmation streaming with a mocked Gemini client, and order-status SSE transitions. `test_images.py`, `test_catalogue_search.py`, and `test_order_preferences.py` cover dish image caching, tokenized search, and per-order preference enforcement.
+`tests/test_step4_6.py` covers authenticated MCP discovery (using `app.router.lifespan_context` with ASGI transport) and typed schemas, chat preview plus explicit confirmation streaming with a mocked Gemini client, and order-status SSE transitions. `test_images.py`, `test_catalogue_search.py`, and `test_order_preferences.py` cover dish image caching, tokenized search, and saved preferences across checkout.
 
 From `frontend/`:
 

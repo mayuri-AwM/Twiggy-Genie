@@ -18,7 +18,7 @@ http = TestClient(app)
 
 def token():
     response = http.post(
-        "/api/eval/token",
+        "/api/eval/token", headers={"X-Eval-Key": "test-evaluator-key-only-" * 2},
         json={"diet": "veg", "city": "Bengaluru", "allergens": ["peanut"], "budget": 800},
     )
     assert response.status_code == 200, response.text
@@ -134,8 +134,8 @@ def test_chat_streams_preview_then_places_only_on_explicit_yes(monkeypatch):
     monkeypatch.setattr(chat, "finish_turn", lambda *args: None)
 
     first = chat.Turn(conversation_id=None, message="Find dinner and preview it")
-    first_state = (uuid4(), uuid4(), None, {"history": []})
-    preview_events = asyncio.run(_collect(chat.answer(first, "token", first_state)))
+    first_state = (uuid4(), uuid4(), None, {"history": []}, None)
+    preview_events = asyncio.run(_collect(chat.answer(first, "token", first_state, uuid4())))
     assert [e["type"] for e in preview_events][-1] == "done"
     assert any(e["type"] == "tool_start" and e["name"] == "preview_order" for e in preview_events)
     assert any(e["type"] == "message_delta" and "Confirm this order?" in e["text"] for e in preview_events)
@@ -143,8 +143,8 @@ def test_chat_streams_preview_then_places_only_on_explicit_yes(monkeypatch):
 
     calls.clear()
     confirm = chat.Turn(conversation_id=first_state[0], message="yes")
-    confirm_state = (first_state[0], uuid4(), preview_id, {"history": []})
-    confirm_events = asyncio.run(_collect(chat.answer(confirm, "token", confirm_state)))
+    confirm_state = (first_state[0], uuid4(), preview_id, {"history": []}, None)
+    confirm_events = asyncio.run(_collect(chat.answer(confirm, "token", confirm_state, uuid4())))
     assert calls == [("place_order", {"confirmation_id": preview_id})]
     assert any(e.get("result", {}).get("order_id") == order_id for e in confirm_events)
     assert [e["type"] for e in confirm_events][-1] == "done"

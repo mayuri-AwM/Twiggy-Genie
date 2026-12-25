@@ -13,13 +13,44 @@ from .images_api import router as images_router
 from .mcp_server import authenticated_transport, transport
 from .config import Settings
 
+
+class ImageBodyLimit:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"].rstrip("/") != "/api/images/dishes":
+            return await self.app(scope, receive, send)
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            body.extend(message.get("body", b""))
+            if len(body) > 32768:
+                error = JSONResponse({"detail": "Image request too large."}, status_code=413)
+                return await error(scope, receive, send)
+            if not message.get("more_body"):
+                break
+
+        async def replay():
+            nonlocal body
+            if body is None:
+                return await receive()
+            data, body = bytes(body), None
+            return {"type": "http.request", "body": data}
+
+        await self.app(scope, replay, send)
+
+
 settings = Settings()
 app = FastAPI(title="Twiggy Genie", version="0.1.0", lifespan=transport.router.lifespan_context)
+app.add_middleware(ImageBodyLimit)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-Twiggy-Client"],
 )
 
 
@@ -44,6 +75,10 @@ async def invalid_request(request, exc):
 @app.middleware("http")
 async def private_responses(request, call_next):
     response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if settings.frontend_origin.startswith("https://"):
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response

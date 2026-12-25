@@ -2,10 +2,11 @@
 import json
 import sys
 import httpx
+import os
 
 base = (sys.argv[1] if len(sys.argv)>1 else "http://localhost:8000") + "/api"
 with httpx.Client(timeout=125) as client:
-    session = client.post(base+"/eval/token",json=dict(city="Bengaluru",diet="veg",allergens=["peanut"],budget=500))
+    session = client.post(base+"/eval/token", headers={"X-Eval-Key": os.environ["EVAL_API_KEY"]}, json=dict(city="Bengaluru",diet="veg",allergens=["peanut"],budget=500))
     session.raise_for_status()
     client.headers["Authorization"] = "Bearer " + session.json()["token"]
     cid = None

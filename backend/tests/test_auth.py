@@ -20,7 +20,7 @@ def headers(token):
 def test_evaluator_contract_and_ownership(isolated):
     owners = []
     for diet in ("veg", "jain", "eggetarian", "nonveg"):
-        issued = CLIENT.post("/api/eval/token", json={**BASE, "diet": diet})
+        issued = CLIENT.post("/api/eval/token", headers={"X-Eval-Key": "test-evaluator-key-only-" * 2}, json={**BASE, "diet": diet})
         assert issued.status_code == 200 and set(issued.json()) == {"token"}
         assert issued.headers["cache-control"] == "no-store"
         token = issued.json()["token"]
@@ -35,15 +35,17 @@ def test_evaluator_contract_and_ownership(isolated):
     assert CLIENT.patch("/api/profile", headers=first, json={"budget": 250.50}).status_code == 200
     assert float(CLIENT.get("/api/profile", headers=second).json()["budget"]) == 500
     assert CLIENT.patch("/api/profile", headers=first, json={"user_id": str(owners[1][0])}).status_code == 422
-    assert CLIENT.post("/api/eval/token", json={**BASE, "diet": "other"}).status_code == 422
+    assert CLIENT.post("/api/eval/token", headers={"X-Eval-Key": "test-evaluator-key-only-" * 2}, json={**BASE, "diet": "other"}).status_code == 422
 
 
 def test_signup_login(isolated):
     email = f"{uuid4()}@example.org"
     account = {**BASE, "email": email, "password": "Correct horse! long pass",
                "address": "Test address", "lat": 18.5, "lng": 73.8}
-    assert CLIENT.post("/api/auth/signup", json=account).status_code == 201
-    assert CLIENT.post("/api/auth/signup", json=account).status_code == 409
+    created = CLIENT.post("/api/auth/signup", json=account)
+    duplicate = CLIENT.post("/api/auth/signup", json={**account, "password": "Another long password"})
+    assert created.status_code == duplicate.status_code == 202
+    assert created.json() == duplicate.json() and "token" not in created.json()
     stored = isolated.scalar(text("SELECT password_hash FROM users WHERE email=:email"), {"email": email})
     assert stored.startswith("$argon2id$") and passwords.verify(stored, account["password"])
     login = {"email": email.upper(), "password": account["password"]}

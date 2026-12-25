@@ -14,6 +14,7 @@ test("landing page routes to registration and login", async ({ page }) => {
 });
 
 test("dashboard requires a session", async ({ page }) => {
+  await page.route("**/api/**", route => route.fulfill({ status: 401, json: {} }));
   await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();

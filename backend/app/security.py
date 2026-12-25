@@ -1,6 +1,6 @@
 ﻿from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jwt
 from argon2 import PasswordHasher
@@ -24,7 +24,7 @@ def signing_key() -> str:
 def create_token(user_id: UUID) -> str:
     now = datetime.now(timezone.utc)
     return jwt.encode(
-        {"sub": str(user_id), "iat": now, "exp": now + timedelta(hours=1),
+        {"sub": str(user_id), "jti": str(uuid4()), "iat": now, "exp": now + timedelta(hours=1),
          "iss": ISSUER, "aud": AUDIENCE},
         signing_key(), algorithm="HS256",
     )

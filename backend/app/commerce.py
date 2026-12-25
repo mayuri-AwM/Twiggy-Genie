@@ -67,7 +67,9 @@ class Cart:
         self.execute("UPDATE order_previews SET expires_at=now() WHERE cart_id=:cart AND consumed_at IS NULL AND expires_at>now()")
 
     def preferences(self, diet, max_total):
-        self.execute("UPDATE carts SET preferences_set=true, order_diet=:diet WHERE id=:cart", diet=diet)
+        self.execute("""
+            UPDATE carts SET preferences_set=true, order_diet=:diet, saved_budget=:budget WHERE id=:cart
+        """, diet=diet, budget=max_total)
         self.bump(max_total)
         self.profile = ordering_profile(self.base_profile, self.cart)
         return self.snapshot(validate=False)
@@ -149,8 +151,8 @@ class Cart:
             JOIN dishes d ON d.id=i.dish_id WHERE i.cart_id=:cart
         """, id=order_id)
         self.execute("DELETE FROM cart_items WHERE cart_id=:cart")
-        self.execute("UPDATE carts SET preferences_set=false, order_diet=NULL WHERE id=:cart")
-        self.bump(None)
+        # Keep the saved choices and discard any tighter one-off cart limit.
+        self.bump(self.cart["saved_budget"] if self.cart["preferences_set"] else None)
         return {"order_id": order_id, "status": "PLACED", "total": current["total"]}
 
 

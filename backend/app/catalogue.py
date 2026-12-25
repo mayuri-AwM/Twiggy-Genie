@@ -48,7 +48,19 @@ def dietary_error(profile, dish):
     allergens = set(profile["allergens"])
     if allergens - KNOWN_ALLERGENS:
         return "ALLERGEN_DATA_UNAVAILABLE"
-    if allergens.intersection(dish["allergens"]) or ("egg" in allergens and dish["veg_type"] == "egg"):
+    # Catch obvious omissions in catalogue allergen labels.
+    aliases = {
+        "peanut": r"\b(peanuts?|groundnuts?)\b",
+        "tree_nut": r"\b(cashews?|almonds?|walnuts?|pistachios?|tree nuts?)\b",
+        "egg": r"\beggs?\b",
+        "dairy": r"\b(paneer|milk|cheese|butter|cream|yogurt|curd|ghee|dairy)\b",
+        "gluten": r"\b(wheat|gluten|maida|naan|roti)\b",
+        "soy": r"\b(soy|soya|soybean|tofu)\b",
+        "shellfish": r"\b(prawns?|shrimp|crab|lobster|shellfish)\b",
+    }
+    if (allergens.intersection(dish["allergens"])
+        or ("egg" in allergens and dish["veg_type"] == "egg")
+        or any(re.search(aliases[a], dish["name"], re.I) for a in allergens)):
         return "ALLERGEN_BLOCKED"
     return None
 

@@ -6,7 +6,6 @@ test("order preferences, restaurant choices, and tracking", async ({ page }) => 
   let orders = [];
   let sawSpicySearch = false;
   const orderId = "00000000-0000-0000-0000-000000000001";
-  await page.addInitScript(() => sessionStorage.setItem("session", "test-token"));
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -35,7 +34,7 @@ test("order preferences, restaurant choices, and tracking", async ({ page }) => 
     else if (path === "/orders" && request.method() === "POST") {
       body = { order_id: orderId, status: "PLACED", total: 100 };
       orders = [body];
-      cart = { ...empty };
+      cart = { ...empty, preferences_set: true, order_diet: "veg", max_total: 500 };
     } else if (path === "/orders/" + orderId + "/stream") {
       await route.fulfill({ contentType: "text/event-stream", headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" },
         body: 'data: {"type":"order_status","order":{"status":"PREPARING","timeline":[]}}\n\ndata: {"type":"order_status","order":{"status":"DELIVERED","timeline":[]}}\n\n' });
@@ -56,6 +55,8 @@ test("order preferences, restaurant choices, and tracking", async ({ page }) => 
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("button", { name: /Review order/ }).click();
   await page.getByRole("button", { name: "Confirm order" }).click();
+  await expect(page.getByText("Vegetarian · Budget ₹500")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save order preferences" })).toHaveCount(0);
   await expect(page.locator(".placed-order").getByText(/Order placed/i)).toBeVisible();
   await expect(page.locator(".cart").getByRole("button", { name: /Order placed/i })).toBeDisabled();
   await page.locator(".placed-order").getByRole("button", { name: /Track order/ }).click();

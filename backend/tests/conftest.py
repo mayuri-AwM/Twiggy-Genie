@@ -8,6 +8,7 @@ from app.db import get_engine
 def isolated(monkeypatch):
     if os.environ.get("RUN_DB_TESTS") != "1":
         pytest.skip("Enable RUN_DB_TESTS for Neon integration tests.")
+    monkeypatch.setenv("EVAL_API_KEY", "test-evaluator-key-only-" * 2)
     db = get_engine()
     with db.connect() as conn:
         outer = conn.begin()

@@ -43,7 +43,7 @@ class Confirmation(Input):
     confirmation_id: UUID
 
 
-def transaction():
+def transaction(owner: Owner):
     with auth_api.engine().begin() as conn:
         yield conn
 
@@ -104,6 +104,8 @@ def revise_cart_budget(data: CapRequest, conn: Connection, owner: Owner):
     if "max_total" not in data.model_fields_set:
         reject("EXPLICIT_BUDGET_REQUIRED", 422)
     cart = Cart(conn, owner)
+    if cart.cart["preferences_set"]:
+        cart.execute("UPDATE carts SET saved_budget=:budget WHERE id=:cart", budget=data.max_total)
     cart.bump(data.max_total)
     return cart.snapshot()
 

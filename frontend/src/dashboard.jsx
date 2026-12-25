@@ -2,6 +2,36 @@ import { useEffect, useRef, useState } from "react";
 import { Brand, ProfileFields, fields } from "./shared";
 import { api, request, events, fetchDishImages, normalizeDishName, dishPhotoUrl } from "./api";
 
+function ChatOrderTracker({ orderId }) {
+  const [order, setOrder] = useState(null);
+  const [error, setError] = useState("");
+  const [active, setActive] = useState(true);
+  useEffect(() => {
+    if (!active || !orderId) return;
+    const controller = new AbortController();
+    (async () => {
+      try {
+        await events(await request("/orders/" + orderId + "/stream", "GET", null, controller.signal), event => {
+          if (event.type === "order_status") setOrder(event.order);
+        });
+      } catch {
+        if (!controller.signal.aborted) setError("Tracking is temporarily unavailable.");
+      }
+    })();
+    return () => controller.abort();
+  }, [orderId, active]);
+  return (
+    <section className="chat-tracker" aria-label="Live order tracking">
+      <strong>Live order tracking</strong>
+      <p role="status">{order?.status?.replaceAll("_", " ") || "Connecting to tracking…"}{error && " · " + error}</p>
+      {order?.timeline?.length > 0 && <ol>
+        {order.timeline.map(step => <li key={step.status}>{step.status.replaceAll("_", " ")}</li>)}
+      </ol>}
+      {error && <button onClick={() => { setError(""); setActive(false); setTimeout(() => setActive(true), 0); }}>Retry tracking</button>}
+    </section>
+  );
+}
+
 function displayName(name = "") {
   return name.replace(/(?:\s*\((?:regular|special|combo|large)\))+$/i, "").trim();
 }
@@ -65,7 +95,7 @@ function DishChoice({ name, choices, add, busy }) {
 
 function Dishes({ rows = [], restaurants = [], restaurantName, add, busy }) {
   const all = [
-    ...rows.map((d) => ({ ...d, restaurantName: restaurantName || d.restaurant_id })),
+    ...rows.map((d) => ({ ...d, restaurantName: restaurantName || "Selected restaurant" })),
     ...restaurants.flatMap((r) => (r.matching_dishes || []).map((d) => ({
       ...d, restaurantName: r.name,
     }))),
@@ -87,6 +117,23 @@ function Dishes({ rows = [], restaurants = [], restaurantName, add, busy }) {
   );
 }
 
+const dietLabels = {
+  veg: "Vegetarian",
+  nonveg: "Vegetarian and non-vegetarian",
+  eggetarian: "Vegetarian and eggs",
+  jain: "Jain",
+};
+
+function Microphone() {
+  return (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+      <rect x="9" y="2" width="6" height="13" rx="3" />
+      <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6" />
+    </svg>
+  );
+}
+
 function OrderPreferences({ cart, busy, save, cancel }) {
   const [diet, setDiet] = useState(cart?.order_diet || "");
   const [budget, setBudget] = useState(cart?.max_total ?? "");
@@ -96,16 +143,15 @@ function OrderPreferences({ cart, busy, save, cancel }) {
       e.preventDefault();
       save({ diet, max_total: unlimited ? null : Number(budget) });
     }}>
-      <h3>Set preferences for this order</h3>
-      <p>Choose your diet and budget before browsing or asking Genie.</p>
+      <h3>Order preferences</h3>
+      <p>We’ll use this diet and budget for future orders until you change them.</p>
       <div className="preference-fields">
         <label>Diet
           <select required value={diet} onChange={(e) => setDiet(e.target.value)}>
             <option value="" disabled>Select a diet</option>
-            <option value="veg">Vegetarian</option>
-            <option value="nonveg">Vegetarian and non vegetarian</option>
-            <option value="eggetarian">Vegetarian and eggs</option>
-            <option value="jain">Jain</option>
+            {Object.entries(dietLabels).map(([value, text]) => (
+              <option key={value} value={value}>{text}</option>
+            ))}
           </select>
         </label>
         <label>Budget (₹)
@@ -162,7 +208,7 @@ export default function Dashboard() {
     [chat, setChat] = useState([]),
     [track, setTrackedOrder] = useState(null),
     [status, setOrderStatus] = useState(""),
-    [voice, setSpeakReplies] = useState(false),
+    [speaking, setSpeaking] = useState(false),
     [listening, setListening] = useState(false),
     [liveTranscript, setLiveTranscript] = useState(""),
     [notice, setNotice] = useState(""),
@@ -174,6 +220,9 @@ export default function Dashboard() {
     [exploreMeta, setExploreMeta] = useState(null);
   const cid = useRef(sessionStorage.getItem("conversation")),
     rec = useRef(null),
+    voiceDraft = useRef(false),
+    utterance = useRef(null),
+    inGenie = useRef(true),
     baseTranscript = useRef(""),
     last = useRef(null),
     lock = useRef(false);
@@ -201,7 +250,10 @@ export default function Dashboard() {
           ),
         )
         .catch((e) => setError(e.message));
-    return () => rec.current?.abort();
+    return () => {
+      rec.current?.abort();
+      window.speechSynthesis?.cancel();
+    };
   }, []);
   useEffect(() => {
     last.current?.scrollIntoView({ block: "nearest" });
@@ -267,6 +319,39 @@ export default function Dashboard() {
       { dish_id: id },
       name ? `Added ${name} to cart.` : "Added to cart.",
     );
+  function stopSpeaking() {
+    utterance.current = null;
+    window.speechSynthesis?.cancel();
+    setSpeaking(false);
+  }
+  function speakReply(reply) {
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance || !inGenie.current) return;
+    const speech = new SpeechSynthesisUtterance(reply.replace(
+      /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, ""
+    ).trim());
+    speech.lang = /[\u0900-\u097F]/.test(reply) ? "hi-IN" : "en-IN";
+    utterance.current = speech;
+    speech.onend = speech.onerror = () => {
+      if (utterance.current === speech) setSpeaking(false);
+    };
+    setSpeaking(true);
+    window.speechSynthesis.speak(speech);
+  }
+  function discardRecording() {
+    const active = rec.current;
+    rec.current = null;
+    active?.abort();
+    setListening(false);
+    setLiveTranscript("");
+  }
+  useEffect(() => {
+    inGenie.current = tab === "Genie" && !editingPreferences;
+    if (!inGenie.current) {
+      discardRecording();
+      stopSpeaking();
+    }
+  }, [tab, editingPreferences]);
+
   function listen() {
     const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Speech) return;
@@ -274,6 +359,7 @@ export default function Dashboard() {
       rec.current?.stop();
       return;
     }
+    stopSpeaking();
     const existing = msg;
     baseTranscript.current =
       existing && !/\s$/.test(existing) ? existing + " " : existing;
@@ -285,36 +371,48 @@ export default function Dashboard() {
     r.continuous = true;
     r.interimResults = true;
     r.onresult = (e) => {
+      if (rec.current !== r) return;
       const parts = [];
       for (let i = 0; i < e.results.length; i++) {
         const transcript = e.results[i][0].transcript.trim();
         if (transcript) parts.push(transcript);
       }
       const sessionText = parts.join(" ");
+      if (sessionText) voiceDraft.current = true;
       setLiveTranscript(sessionText);
-      setMessage(baseTranscript.current + sessionText);
+      setMessage((baseTranscript.current + sessionText).slice(0, 2500));
     };
     r.onend = () => {
+      if (rec.current !== r) return;
+      rec.current = null;
       setListening(false);
       setLiveTranscript("");
     };
     r.onerror = (e) => {
-      if (e.error === "no-speech" || e.error === "aborted") return;
+      if (rec.current !== r) return;
+      rec.current = null;
       setListening(false);
       setLiveTranscript("");
+      if (e.error === "no-speech" || e.error === "aborted") return;
       setError("Microphone unavailable. Type your request below.");
     };
     try {
       r.start();
       setListening(true);
     } catch {
+      rec.current = null;
       setListening(false);
       setLiveTranscript("");
+      setError("Couldn’t start the microphone. Try again or type your order.");
     }
   }
   function send(text) {
     if (!text.trim() || !cart?.preferences_set) return;
     return act(async () => {
+      const readAloud = voiceDraft.current;
+      voiceDraft.current = false;
+      discardRecording();
+      stopSpeaking();
       let reply = "",
         logs = [];
       setMessage("");
@@ -362,8 +460,7 @@ export default function Dashboard() {
             update();
           }
         });
-        if (voice && reply && window.speechSynthesis)
-          window.speechSynthesis.speak(new SpeechSynthesisUtterance(reply));
+        if (readAloud && reply) speakReply(reply);
       } catch (e) {
         reply = e.message;
         update();
@@ -450,10 +547,12 @@ export default function Dashboard() {
           <span>{profile?.city}</span>
           <button
             className="outline"
-            onClick={() => {
+            disabled={busy}
+            onClick={() => act(async () => {
+              await api("/auth/logout", "POST");
               sessionStorage.clear();
-              location.assign("/");
-            }}
+              location.replace("/");
+            })}
           >
             Sign out
           </button>
@@ -487,7 +586,7 @@ export default function Dashboard() {
                   save={savePreferences} cancel={cart.preferences_set ? () => setEditingPreferences(false) : null} />
               ) : (
                 <div className="order-summary">
-                  <span>{cart.order_diet} · {cart.max_total == null ? "No budget limit" : "Budget ₹" + cart.max_total}</span>
+                  <span>{dietLabels[cart.order_diet]} · {cart.max_total == null ? "No budget limit" : "Budget ₹" + cart.max_total}</span>
                   <button onClick={() => setEditingPreferences(true)}>Change preferences</button>
                 </div>
               )
@@ -499,6 +598,10 @@ export default function Dashboard() {
                   <button
                     disabled={busy}
                     onClick={() => {
+                      discardRecording();
+                      stopSpeaking();
+                      voiceDraft.current = false;
+                      setMessage("");
                       cid.current = null;
                       sessionStorage.removeItem("conversation");
                       setChat([]);
@@ -510,8 +613,7 @@ export default function Dashboard() {
                 <div className="thread">
                   {!chat.length && (
                     <p>
-                      Tell me what you’d like to eat, how much you’d like to
-                      spend, or ask me to build a meal combo.
+                      What are you craving? I’ll use your saved preferences to find a dish or build a combo.
                     </p>
                   )}
                   {chat.map((m, i) => (
@@ -523,13 +625,16 @@ export default function Dashboard() {
                           <small className="trace">
                             {l.tool.replaceAll("_", " ")} {l.result ? "✓" : "…"}
                           </small>
+                          {((l.tool === "place_order" || l.tool === "track_order") && l.result?.order_id) && (
+                            <ChatOrderTracker orderId={l.result.order_id} />
+                          )}
                           {l.result?.restaurants && (
                             <Dishes restaurants={l.result.restaurants} add={add} busy={busy} />
                           )}
                           {l.result?.dishes && (
                             <Dishes
                               rows={l.result.dishes}
-                              restaurantName={l.result.restaurant_name || l.result.restaurant_id}
+                              restaurantName={l.result.restaurant_name || "Selected restaurant"}
                               add={add}
                               busy={busy}
                             />
@@ -580,7 +685,7 @@ export default function Dashboard() {
                       <span className="voice-ring r1" />
                       <span className="voice-ring r2" />
                       <span className="voice-ring r3" />
-                      <div className="voice-orb" />
+                      <div className="voice-orb"><Microphone /></div>
                     </div>
                     <div className="voice-label">Listening…</div>
                     {liveTranscript && (
@@ -603,13 +708,15 @@ export default function Dashboard() {
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (listening) rec.current?.stop();
                     send(msg);
                   }}
                 >
                   <textarea
                     value={msg}
-                    onChange={(e) => setMessage(e.target.value)}
+                    onChange={(e) => {
+                      if (!e.target.value.trim()) voiceDraft.current = false;
+                      setMessage(e.target.value);
+                    }}
                     maxLength={2500}
                     required
                     placeholder="Something spicy under ₹300…"
@@ -625,20 +732,17 @@ export default function Dashboard() {
                         type="button"
                         className={"voice-btn" + (listening ? " active" : "")}
                         onClick={listen}
+                        disabled={busy}
+                        aria-pressed={listening}
                       >
-                        <span className="mic-dot" aria-hidden="true" />
-                        {listening ? "Stop recording" : "Dictate"}
+                        <Microphone />
+                        {listening ? "Stop recording" : "Speak to order"}
                       </button>
                     )}
-                    {window.speechSynthesis && (
-                      <label className="check">
-                        <input
-                          type="checkbox"
-                          checked={voice}
-                          onChange={(e) => setSpeakReplies(e.target.checked)}
-                        />
-                        Speak replies
-                      </label>
+                    {speaking && (
+                      <button type="button" className="voice-btn" onClick={stopSpeaking}>
+                        Stop speaking
+                      </button>
                     )}
                   </div>
                 </form>
@@ -750,32 +854,36 @@ export default function Dashboard() {
                 <h3>Order history</h3>
                 {!orders.length && <p>Your placed orders will appear here.</p>}
                 {orders.map((o) => (
-                  <article key={o.order_id}>
-                    <strong>
-                      ₹{o.total} · {o.status}
-                    </strong>
-                    <small>{o.order_id}</small>
-                    <button
-                      onClick={() => trackOrder(o)}
-                    >
-                      Track
-                    </button>
-                    {["PLACED", "ACCEPTED", "PREPARING"].includes(o.status) && (
+                  <article key={o.order_id} className="order-history-row">
+                    <div>
+                      <strong>
+                        ₹{o.total} · {o.status.replaceAll("_", " ")}
+                      </strong>
+                    </div>
+                    <div className="order-history-actions">
                       <button
-                        disabled={busy}
-                        onClick={() =>
-                          act(async () => {
-                            await api(
-                              "/orders/" + o.order_id + "/cancel",
-                              "POST",
-                            );
-                            await refresh();
-                          })
-                        }
+                        onClick={() => trackOrder(o)}
                       >
-                        Cancel order
+                        Track
                       </button>
-                    )}
+                      {["PLACED", "ACCEPTED", "PREPARING"].includes(o.status) && (
+                        <button
+                          disabled={busy}
+                          onClick={() =>
+                            act(async () => {
+                              if (!window.confirm("Cancel this order?")) return;
+                              await api(
+                                "/orders/" + o.order_id + "/cancel",
+                                "POST",
+                              );
+                              await refresh();
+                            })
+                          }
+                        >
+                          Cancel order
+                        </button>
+                      )}
+                    </div>
                   </article>
                 ))}
               </div>
@@ -823,7 +931,11 @@ export default function Dashboard() {
                     ×
                   </button>
                 </div>
-                <h3>Order {String(placedOrder.order_id).slice(0, 8)}</h3>
+                <h3>
+                  {track === placedOrder.order_id
+                    ? "Live order status"
+                    : "Order confirmed"}
+                </h3>
                 {placedOrder.total != null && (
                   <p className="placed-meta">
                     Total ₹{placedOrder.total} ·{" "}
@@ -898,7 +1010,7 @@ export default function Dashboard() {
                   ))}
                 {!cart.items.length && cart.warnings.includes("ORDER_PREFERENCES_REQUIRED") && (
                   <small className="cart-hint">
-                    Set diet &amp; budget to start a new order.
+                    Choose your diet and budget to get started.
                   </small>
                 )}
                 {preview ? (

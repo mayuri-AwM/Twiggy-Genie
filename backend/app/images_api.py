@@ -4,11 +4,16 @@ Keeps UNSPLASH_ACCESS_KEY server-side and normalizes dish names to their base
 dish (47 unique keys across all 3,000 catalogue dishes) to stay well within
 Unsplash demo rate limits.
 """
+import json
 import re
+from functools import lru_cache
+from pathlib import Path
+from time import monotonic
+from typing import Annotated
 from threading import Lock
 
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -21,7 +26,7 @@ router = APIRouter(prefix="/api")
 
 _PAREN_RE = re.compile(r"\s*\([^)]*\)\s*")
 _SPACE_RE = re.compile(r"\s+")
-_mem_cache: dict[str, dict] = {}
+_mem_cache: dict[str, tuple[float, dict]] = {}
 _mem_lock = Lock()
 UNSPLASH_SEARCH_URL = "https://api.unsplash.com/search/photos"
 
@@ -32,8 +37,15 @@ def normalize_dish_name(name: str) -> str:
     return _SPACE_RE.sub(" ", cleaned).strip().casefold()
 
 
+@lru_cache(maxsize=1)
+def catalogue_keys():
+    source = Path(__file__).resolve().parents[2] / "data" / "dishes.json"
+    rows = json.loads(source.read_text(encoding="utf-8-sig"))
+    return frozenset(normalize_dish_name(row["name"]) for row in rows)
+
+
 class ImageBatchRequest(Input):
-    names: list[str] = Field(default_factory=list, max_length=60)
+    names: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=60)
 
 
 def _read_db_cache(keys: list[str]) -> dict[str, dict]:
@@ -45,7 +57,8 @@ def _read_db_cache(keys: list[str]) -> dict[str, dict]:
             rows = conn.execute(
                 text(
                     "SELECT query_key, image_url, thumb_url, attribution_name, attribution_url "
-                    "FROM dish_images WHERE query_key = ANY(:keys)"
+                    "FROM dish_images WHERE query_key = ANY(:keys) "
+                    "AND updated_at > now() - interval '7 days'"
                 ),
                 {"keys": keys},
             ).mappings()
@@ -102,6 +115,13 @@ _FALLBACK_QUERIES = {
 
 
 def _unsplash_search(query: str, access_key: str, client: httpx.Client) -> tuple[dict | None, bool]:
+    try:
+        # Each fallback consumes a provider request too. Serve cached images on exhaustion.
+        auth_api.rate_limit("unsplash", "global", 50, 3600)
+    except HTTPException as exc:
+        if exc.status_code == 429:
+            return None, True
+        raise
     try:
         response = client.get(
             UNSPLASH_SEARCH_URL,
@@ -161,7 +181,10 @@ def resolve_dish_images(
     data: ImageBatchRequest,
     owner=Depends(auth_api.current_user),
 ) -> dict[str, dict[str, dict]]:
+    auth_api.rate_limit("dish-images", owner, 30)
     unique_keys = list(dict.fromkeys(k for n in data.names if (k := normalize_dish_name(n))))
+    if not set(unique_keys) <= catalogue_keys():
+        raise HTTPException(422, "Only catalogue dishes are supported.")
     if not unique_keys:
         return {"images": {}}
 
@@ -169,16 +192,18 @@ def resolve_dish_images(
     missing: list[str] = []
     with _mem_lock:
         for key in unique_keys:
-            if key in _mem_cache:
-                images[key] = _mem_cache[key]
+            hit = _mem_cache.get(key)
+            if hit and hit[0] > monotonic():
+                images[key] = hit[1]
             else:
+                _mem_cache.pop(key, None)
                 missing.append(key)
 
     if missing:
         db_hits = _read_db_cache(missing)
         if db_hits:
             with _mem_lock:
-                _mem_cache.update(db_hits)
+                _mem_cache.update({k: (monotonic() + 900, v) for k, v in db_hits.items()})
             images.update(db_hits)
             missing = [k for k in missing if k not in db_hits]
 
@@ -193,7 +218,7 @@ def resolve_dish_images(
                     break
                 if entry:
                     with _mem_lock:
-                        _mem_cache[key] = entry
+                        _mem_cache[key] = (monotonic() + 900, entry)
                     _write_db_cache(key, entry)
                     images[key] = entry
 

@@ -5,7 +5,7 @@ An AI-powered food-ordering web application and authenticated remote MCP server 
 ## Key Capabilities
 
 - **Authentication & Evaluator Tokens (`M1`)**: Argon2id signup/login with 1-hour HS256 bearer tokens, delivery profiles (city, address, coordinates, diet, normalized allergens, default budget), persistent DB rate limits, and isolated `POST /api/eval/token` provisioning.
-- **Guarded Commerce (`M2`, `M5`)**: Tokenized multi-word search across open restaurants in the delivery city, per-order diet & budget preferences (`ORDER_PREFERENCES_REQUIRED`), variant-grouped dish cards with restaurant selector, server-calculated totals and Haversine ETAs (20 km/h + max prep time), single-restaurant cart locking, atomic swaps, closed-restaurant/diet/allergen rejections, 5-minute single-use `confirmation_id` previews, > ₹2,000 step-up confirmation (`CONFIRM_AGAIN`), and timestamp-derived order tracking + cancellation.
+- **Guarded Commerce (`M2`, `M5`)**: Tokenized multi-word search across open restaurants in the delivery city, saved diet and budget preferences (`ORDER_PREFERENCES_REQUIRED`), variant-grouped dish cards with restaurant selector, server-calculated totals and Haversine ETAs (20 km/h + max prep time), single-restaurant cart locking, atomic swaps, closed-restaurant/diet/allergen rejections, 5-minute single-use `confirmation_id` previews, > ₹2,000 step-up confirmation (`CONFIRM_AGAIN`), and timestamp-derived order tracking + cancellation.
 - **Remote MCP Server (`M3`)**: Mounted at `/mcp` using the official MCP Python SDK (`stateless_http=True`, `json_response=True`) with per-request `Authorization: Bearer <token>` isolation and 14 typed Pydantic tools (the 8 mandatory ordering tools plus `set_order_preferences`, `update_cart`, `swap_dish`, `remove_from_cart`, `build_meal_combo`, and `add_combo`).
 - **Genie AI Agent (`M4`, `G1`–`G3`)**: Streams responses over `POST /api/chat/stream` (`text/event-stream`), discovers tools through the live `/mcp` HTTP client, excludes `place_order` from the LLM tool list until explicit user confirmation (`yes`), reads the last 16 messages + top 3 delivered order favorites, and streams order lifecycle updates via `GET /api/orders/{order_id}/stream`.
 - **Voice, Combos & Dish Images**: Continuous browser Web Speech API dictation (`en-IN`) with an interactive listening panel, optional speech synthesis replies, atomic two-dish `build_meal_combo` / `add_combo` builder, and Unsplash dish thumbnails cached in PostgreSQL (`dish_images`).
@@ -74,13 +74,15 @@ Copy each `.env.example` to `.env` in the same directory and fill in your values
 | `LLM_MODEL` | Gemini model ID (for example `gemini-2.5-flash` or `gemini-3.5-flash-lite`) |
 | `FRONTEND_ORIGIN` | Exact frontend origin allowed by CORS and MCP transport security (default `http://localhost:5173`) |
 | `MCP_PUBLIC_URL` | Public or local `/mcp` URL used by the backend MCP client (default `http://localhost:8000/mcp`) |
-| `UNSPLASH_ACCESS_KEY` | Optional Unsplash API Access Key for cached dish thumbnails (falls back to food illustration if unset) |
+| EVAL_API_KEY | Optional private random secret of at least 32 bytes. Leave empty to disable evaluator accounts. Export it in the shell running trusted smoke scripts too. |
+| GEMINI_USER_RPM, GEMINI_GLOBAL_RPM, GEMINI_GLOBAL_DAILY | Per-user minute, shared minute and shared 24-hour generation budgets. Defaults are 24, 120 and 1500. |
+| UNSPLASH_ACCESS_KEY | Optional Unsplash API Access Key for cached dish thumbnails (falls back to food illustration if unset) |
 
 ### `frontend/.env`
 
 | Variable | Purpose |
 |---|---|
-| `VITE_API_URL` | Backend API base origin (default `http://localhost:8000`) |
+| `VITE_API_URL` | Vite dev and preview proxy target (default `http://localhost:8000`) |
 
 ## Local Setup on Windows (PowerShell)
 
@@ -113,12 +115,19 @@ npm.cmd run dev
 
 Open `http://localhost:5173`. Run `npm.cmd run build` in `frontend/` to generate the production bundle (`dist/`).
 
+## Security rollout
+
+Test on staging first. Apply migrations 008 and 009 with the migration command above before updating the API. They add session revocation, pending cancellation fields and a saved budget separate from temporary cart limits. The Render blueprint already runs migrations at startup. Keep migrations in place if rolling back code.
+
+Deploy the API and frontend together. Signup now returns a generic 202 and requires a separate login. Existing browser users must sign back in. External clients still obtain bearer tokens from login. Set FRONTEND_ORIGIN to the exact HTTPS site origin and verify the /api rewrite in frontend/vercel.json points to the intended backend before publishing any preview. The checked-in rewrite targets twiggy-genie-nmrh.onrender.com. Local Vite uses VITE_API_URL. Confirm that the proxy preserves Origin, Set-Cookie, streaming and trusted client IPs. Test login, reload, logout, chat, tracking and MCP on the staging domains.
+
 ## Connecting an External MCP Client
 
 1. Provision an isolated evaluator bearer token:
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri "http://localhost:8000/api/eval/token" `
+  -Headers @{ "X-Eval-Key" = $env:EVAL_API_KEY } `
   -ContentType "application/json" `
   -Body '{"diet":"veg","allergens":["peanut"],"city":"Pune","budget":500}'
 ```
@@ -131,15 +140,15 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8000/api/eval/token" `
 ### Backend unit & Neon integration tests (`backend/`)
 
 ```powershell
-# Offline/mocked unit tests (11 passed, 9 DB tests skipped)
+# Offline/mocked unit tests
 .\.venv\Scripts\python.exe -m pytest -v
 
-# Full suite including Neon PostgreSQL integration tests (20 tests; writes roll back)
+# Full suite including isolated PostgreSQL integration tests (use a disposable database)
 $env:RUN_DB_TESTS = "1"
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-Latest verified run with `RUN_DB_TESTS=1`: **20 passed** (`test_auth.py`, `test_catalogue_search.py`, `test_commerce.py`, `test_database.py`, `test_health.py`, `test_images.py`, `test_order_preferences.py`, `test_step4_6.py`).
+The local security regression run passed all 26 backend tests using isolated PostgreSQL. Gemini calls were simulated.
 
 ### Live smoke checks (`backend/`, with server running)
 
@@ -149,7 +158,7 @@ Latest verified run with `RUN_DB_TESTS=1`: **20 passed** (`test_auth.py`, `test_
 ```
 
 - `scripts.mcp_smoke`: verified auth rejection (`401`), typed tool discovery, search, menu, cart, preview, cross-user isolation, replay protection, and cancellation.
-- `scripts.chat_smoke`: verified a 3-turn live Gemini order (`get_menu` → `add_to_cart` + `preview_order` → `place_order` on explicit `yes`).
+- `scripts.chat_smoke`: checks a 3-turn live Gemini order (`get_menu` → `add_to_cart` + `preview_order` → `place_order` on explicit `yes`).
 
 ### Frontend build & Playwright E2E (`frontend/`)
 
@@ -159,7 +168,7 @@ npm.cmd run build
 npm.cmd run test:e2e
 ```
 
-Latest verified run: `vite build` succeeded; Playwright passed **5 / 5** tests across [e2e.spec.js](frontend/tests/e2e.spec.js) and [ordering.spec.js](frontend/tests/ordering.spec.js) (landing/footer navigation, auth card desktop & mobile alignment, unauthenticated redirect, and mocked full ordering + SSE tracking flow).
+The default browser tests cover navigation, mobile layout, unauthenticated redirects and mocked ordering with tracking. For the additional session test, run the API against a disposable local database with FRONTEND_ORIGIN set to http://127.0.0.1:4173. Set VITE_API_URL to the local API origin and TWIGGY_LOCAL_API=1 before running the browser tests. This test creates a real test account and verifies login, reload and logout. Override TWIGGY_TEST_PORT and FRONTEND_ORIGIN together if needed.
 
 ### Public deployment check (`backend/`)
 

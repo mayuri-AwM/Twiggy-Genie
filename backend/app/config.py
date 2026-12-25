@@ -11,5 +11,9 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
     unsplash_access_key: SecretStr | None = None
+    eval_api_key: SecretStr | None = None
+    gemini_user_rpm: int = 24
+    gemini_global_rpm: int = 120
+    gemini_global_daily: int = 1500
     llm_model: str = ""
     mcp_public_url: str = "http://localhost:8000/mcp"

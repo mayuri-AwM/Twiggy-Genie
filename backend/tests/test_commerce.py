@@ -12,7 +12,7 @@ client = TestClient(app)
 
 
 def user(budget=10000):
-    result = client.post("/api/eval/token", json={"diet": "veg", "city": "Bengaluru",
+    result = client.post("/api/eval/token", headers={"X-Eval-Key": "test-evaluator-key-only-" * 2}, json={"diet": "veg", "city": "Bengaluru",
                          "allergens": ["peanuts"], "budget": budget})
     return {"Authorization": "Bearer " + result.json()["token"]}
 
