@@ -86,7 +86,8 @@ def catalogue(conn, profile, filters, restaurant_id=None):
         if dietary_error(profile, row) or (filters.diet and not compatible(filters.diet, row)):
             continue
         names = " ".join([row["name"], row["restaurant_name"], row["cuisine"]]).casefold()
-        if filters.query.casefold() not in names or filters.cuisine.casefold() not in row["cuisine"].casefold():
+        tokens = filters.query.casefold().split()
+        if any(token not in names for token in tokens) or filters.cuisine.casefold() not in row["cuisine"].casefold():
             continue
         if (profile.get("order_budget") is not None and row["price"] > profile["order_budget"]):
             continue

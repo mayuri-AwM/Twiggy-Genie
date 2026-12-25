@@ -41,13 +41,6 @@ function DishChoice({ name, choices, add, busy }) {
           onError={() => setFailed(true)}
           loading="lazy"
         />
-        {url && !failed && image?.credit_name && image?.credit_url && (
-          <figcaption>
-            <a href={image.credit_url} target="_blank" rel="noreferrer">
-              Photo by {image.credit_name} on Unsplash
-            </a>
-          </figcaption>
-        )}
       </figure>
       <div className="dish-details">
         <strong>{name}</strong>
@@ -176,7 +169,9 @@ export default function Dashboard() {
     [placedOrder, setPlacedOrder] = useState(null),
     [timeline, setTimeline] = useState([]),
     [editingPreferences, setEditingPreferences] = useState(false),
-    [menuRestaurant, setMenuRestaurant] = useState("");
+    [menuRestaurant, setMenuRestaurant] = useState(""),
+    [exploreCuisine, setExploreCuisine] = useState(""),
+    [exploreMeta, setExploreMeta] = useState(null);
   const cid = useRef(sessionStorage.getItem("conversation")),
     rec = useRef(null),
     baseTranscript = useRef(""),
@@ -389,12 +384,60 @@ export default function Dashboard() {
       setCart(await api("/cart/preferences", "PATCH", values));
       setPreview(null);
       setEditingPreferences(false);
+      setMatches(null);
+      setMenu(null);
+      setMenuRestaurant("");
+      setExploreMeta(null);
       setNotice("Order preferences saved.");
       setPlacedOrder(null);
       setTrackedOrder(null);
       setTimeline([]);
     });
   }
+  async function runExploreSearch(searchText = query, cuisineFilter = exploreCuisine) {
+    const trimmed = searchText.trim();
+    const isSpicy = /\bspicy\b/i.test(trimmed);
+    const cleanedQuery = isSpicy
+      ? trimmed.replace(/\b(?:spicy|food|foods|dish|dishes|something|options)\b/gi, " ").trim().replace(/\s+/g, " ")
+      : trimmed;
+    const params = {
+      query: cleanedQuery,
+      limit: "25",
+      ...(cuisineFilter ? { cuisine: cuisineFilter } : {}),
+      ...(isSpicy ? { min_spice: "3" } : {}),
+    };
+    const found = (await api("/restaurants?" + new URLSearchParams(params).toString())).restaurants;
+    let fallbackWord = "";
+    let fallbackMatches = null;
+    if (!found.length && cleanedQuery) {
+      const words = cleanedQuery
+        .split(/\s+/)
+        .map((w) => w.trim())
+        .filter((w) => w.length >= 3);
+      if (words.length > 1 || cuisineFilter) {
+        const candidates = words.length > 1 ? [...words].sort((a, b) => b.length - a.length) : [cleanedQuery];
+        for (const word of candidates.slice(0, 3)) {
+          const partial = (
+            await api("/restaurants?" + new URLSearchParams({ query: word, limit: "25" }).toString())
+          ).restaurants;
+          if (partial.length) {
+            fallbackWord = word;
+            fallbackMatches = partial;
+            break;
+          }
+        }
+      }
+    }
+    setMatches(found);
+    setMenu(null);
+    setMenuRestaurant("");
+    setExploreMeta({ query: trimmed, cuisine: cuisineFilter, fallbackWord, fallbackMatches });
+  }
+  useEffect(() => {
+    if (tab === "Explore" && cart?.preferences_set && !editingPreferences && matches === null && !lock.current) {
+      act(() => runExploreSearch(query, exploreCuisine));
+    }
+  }, [tab, cart?.preferences_set, editingPreferences]);
   const select = (t) => {
     setTab(t);
     setError("");
@@ -431,28 +474,6 @@ export default function Dashboard() {
           ))}
         </div>
         {error && <p role="alert">{error}</p>}
-        {placedOrder && !track && (
-          <div className="success-banner" role="status">
-            <span>
-              Order placed!{" "}
-              {placedOrder.total != null ? `Total ₹${placedOrder.total} · ` : ""}
-              ID {String(placedOrder.order_id).slice(0, 8)} ·{" "}
-              {placedOrder.status || "PLACED"}
-            </span>
-            <div className="banner-actions">
-              <button type="button" onClick={() => trackOrder(placedOrder)}>
-                Track order
-              </button>
-              <button
-                type="button"
-                aria-label="Dismiss order confirmation"
-                onClick={() => setPlacedOrder(null)}
-              >
-                ×
-              </button>
-            </div>
-          </div>
-        )}
         {notice && !placedOrder && (
           <p className="notice" role="status">
             {notice}
@@ -472,7 +493,7 @@ export default function Dashboard() {
               )
             )}
             {tab === "Genie" && (cart?.preferences_set || placedOrder) && !editingPreferences && (
-              <>
+              <div className="section-card">
                 <div className="panelhead">
                   <h3>Chat with Genie</h3>
                   <button
@@ -621,43 +642,88 @@ export default function Dashboard() {
                     )}
                   </div>
                 </form>
-              </>
+              </div>
             )}
             {tab === "Explore" && cart?.preferences_set && !editingPreferences && (
-              <>
+              <div className="section-card">
                 <h3>Explore restaurants</h3>
                 <form
                   className="actions"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    act(async () => {
-                      setMatches(
-                        (
-                          await api("/restaurants?" + new URLSearchParams({
-                            query: /\bspicy\b/i.test(query)
-                              ? query.replace(/\b(?:spicy|food|foods|dish|dishes|something|options)\b/gi, " ").trim().replace(/\s+/g, " ")
-                              : query.trim(),
-                            ...(/\bspicy\b/i.test(query) ? { min_spice: "3" } : {}),
-                            limit: "25",
-                          }).toString())
-                        ).restaurants,
-                      );
-                      setMenu(null);
-                      setMenuRestaurant("");
-                    });
+                    act(() => runExploreSearch(query, exploreCuisine));
                   }}
                 >
                   <input
                     value={query}
                     aria-label="Dish or cuisine"
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Dish or cuisine"
+                    placeholder="Dish or cuisine (e.g. chicken roll, dosa, paneer)"
                   />
                   <button className="primary" disabled={busy}>
                     Search
                   </button>
+                  {(query || exploreCuisine || exploreMeta?.query) && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setQuery("");
+                        setExploreCuisine("");
+                        act(() => runExploreSearch("", ""));
+                      }}
+                    >
+                      Show all
+                    </button>
+                  )}
                 </form>
-                {matches?.length === 0 && <p>No compatible dishes found.</p>}
+                <div className="cuisine-chips" role="group" aria-label="Filter by cuisine">
+                  {["", "North Indian", "South Indian", "Chinese", "Street Food", "Desserts"].map((c) => (
+                    <button
+                      key={c || "all"}
+                      type="button"
+                      disabled={busy}
+                      className={exploreCuisine === c ? "selected" : ""}
+                      onClick={() => {
+                        setExploreCuisine(c);
+                        act(() => runExploreSearch(query, c));
+                      }}
+                    >
+                      {c || "All cuisines"}
+                    </button>
+                  ))}
+                </div>
+                {matches?.length === 0 && (
+                  <div className="empty-search">
+                    <p>
+                      No exact matches
+                      {exploreMeta?.query ? ` for "${exploreMeta.query}"` : ""}
+                      {exploreMeta?.cuisine ? ` in ${exploreMeta.cuisine}` : ""}
+                      {profile?.city ? ` in ${profile.city}` : ""}
+                      {cart?.max_total != null ? ` within ₹${cart.max_total}` : ""}
+                      {cart?.order_diet ? ` (${cart.order_diet})` : ""}.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setQuery("");
+                        setExploreCuisine("");
+                        act(() => runExploreSearch("", ""));
+                      }}
+                    >
+                      Browse all in {profile?.city || "your city"}
+                    </button>
+                    {exploreMeta?.fallbackMatches?.length > 0 && (
+                      <div className="fallback-results">
+                        <h4>
+                          Closest matches in {profile?.city || "your city"} (matching &ldquo;{exploreMeta.fallbackWord}&rdquo;)
+                        </h4>
+                        <Dishes restaurants={exploreMeta.fallbackMatches} add={add} busy={busy} />
+                      </div>
+                    )}
+                  </div>
+                )}
                 {matches?.length > 0 && (
                   <>
                     <Dishes restaurants={matches} add={add} busy={busy} />
@@ -677,10 +743,10 @@ export default function Dashboard() {
                       add={add} busy={busy} />}
                   </>
                 )}
-              </>
+              </div>
             )}
             {tab === "Orders" && (
-              <>
+              <div className="section-card">
                 <h3>Order history</h3>
                 {!orders.length && <p>Your placed orders will appear here.</p>}
                 {orders.map((o) => (
@@ -712,10 +778,11 @@ export default function Dashboard() {
                     )}
                   </article>
                 ))}
-              </>
+              </div>
             )}
             {tab === "Profile" && profile && (
               <form
+                className="section-card"
                 onSubmit={(e) => {
                   e.preventDefault();
                   const d = fields(e.currentTarget);
@@ -736,19 +803,43 @@ export default function Dashboard() {
               </form>
             )}
           </section>
-          <aside className="panel cart">
+          <aside className="cart-column">
             {placedOrder && (
-              <section className="placed-order" id="order-tracking">
-                <div className="eyebrow">{track === placedOrder.order_id ? "ORDER TRACKING" : "ORDER PLACED"}</div>
+              <section className="panel placed-order" id="order-tracking" role="status">
+                <div className="placed-header">
+                  <span className="placed-badge">
+                    {track === placedOrder.order_id ? "Order tracking" : "✓ Order placed"}
+                  </span>
+                  <button
+                    type="button"
+                    className="dismiss-btn"
+                    aria-label="Dismiss order confirmation"
+                    onClick={() => {
+                      setPlacedOrder(null);
+                      setTrackedOrder(null);
+                      setTimeline([]);
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
                 <h3>Order {String(placedOrder.order_id).slice(0, 8)}</h3>
-                {placedOrder.total != null && <p>Total ₹{placedOrder.total}</p>}
+                {placedOrder.total != null && (
+                  <p className="placed-meta">
+                    Total ₹{placedOrder.total} ·{" "}
+                    {(status || placedOrder.status || "PLACED").replaceAll("_", " ")}
+                  </p>
+                )}
                 {track === placedOrder.order_id ? (
                   <TrackingTimeline status={status || placedOrder.status || "PLACED"} timeline={timeline} />
                 ) : (
-                  <button onClick={() => trackOrder(placedOrder)}>Track order</button>
+                  <button className="primary track-btn" onClick={() => trackOrder(placedOrder)}>
+                    Track order →
+                  </button>
                 )}
               </section>
             )}
+            <div className="panel cart">
             <div className="eyebrow">YOUR ORDER</div>
             <h3>Live cart</h3>
             {!cart ? (
@@ -798,9 +889,18 @@ export default function Dashboard() {
                 <p className="total">
                   Total <b>₹{cart.total}</b>
                 </p>
-                {cart.warnings.map((w) => (
-                  <small key={w}>{w.replaceAll("_", " ")}</small>
-                ))}
+                {cart.warnings
+                  .filter((w) => !(!cart.items.length && w === "ORDER_PREFERENCES_REQUIRED"))
+                  .map((w) => (
+                    <small className="cart-warning" key={w}>
+                      {w.replaceAll("_", " ").toLowerCase()}
+                    </small>
+                  ))}
+                {!cart.items.length && cart.warnings.includes("ORDER_PREFERENCES_REQUIRED") && (
+                  <small className="cart-hint">
+                    Set diet &amp; budget to start a new order.
+                  </small>
+                )}
                 {preview ? (
                   <>
                     <p>
@@ -851,6 +951,10 @@ export default function Dashboard() {
                         : "Confirm order"}
                     </button>
                   </>
+                ) : !cart.items.length && placedOrder ? (
+                  <button className="primary order-done-btn" disabled>
+                    ✓ Order placed
+                  </button>
                 ) : (
                   <button
                     className="primary"
@@ -864,6 +968,7 @@ export default function Dashboard() {
                 )}
               </>
             )}
+            </div>
           </aside>
         </div>
       </main>

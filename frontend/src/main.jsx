@@ -86,9 +86,40 @@ function Landing() {
           </div>
         </section>
       </main>
-      <footer>
-        <Brand />
-        <span>Food ordering with Genie</span>
+      <footer className="site-footer">
+        <div className="footer-grid">
+          <div className="footer-brand">
+            <Brand />
+            <p>
+              AI-powered meal discovery and ordering across Bengaluru, Pune,
+              Mumbai, Delhi, Hyderabad, and Chennai.
+            </p>
+          </div>
+          <div className="footer-col">
+            <div className="eyebrow">CONTACT US</div>
+            <p>Twiggy Genie Technologies Pvt. Ltd.</p>
+            <p>42 Indiranagar 100 Feet Road, Bengaluru, Karnataka 560038</p>
+            <p>
+              <a href="tel:+918041230000">+91 80 4123 0000</a> ·{" "}
+              <a href="mailto:support@twiggygenie.example">
+                support@twiggygenie.example
+              </a>
+            </p>
+            <small>Support hours: Daily, 9:00 AM – 11:00 PM IST</small>
+          </div>
+          <div className="footer-col">
+            <div className="eyebrow">QUICK LINKS</div>
+            <nav className="footer-links" aria-label="Footer navigation">
+              <a href="/#how">How it works</a>
+              <a href="/register">Create account</a>
+              <a href="/login">Sign in</a>
+            </nav>
+          </div>
+        </div>
+        <div className="footer-bottom">
+          <span>© 2026 Twiggy Genie · Bengaluru, India</span>
+          <small>Sample contact details for demo use</small>
+        </div>
       </footer>
     </>
   );
@@ -100,65 +131,76 @@ function Auth({ signup }) {
     <>
       <Header />
       <main className="auth">
-        <aside>
-          <img src="/images/harvest-bowl.jpg" alt="Fresh vegetable bowl" />
-        </aside>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const data = fields(e.currentTarget);
-            B(true);
-            E("");
-            try {
-              const r = await api(
-                signup ? "/auth/signup" : "/auth/login",
-                "POST",
-                data,
-              );
-              sessionStorage.clear();
-              sessionStorage.setItem("session", r.token);
-              location.assign("/dashboard");
-            } catch (err) {
-              E(err.message);
-            } finally {
-              B(false);
-            }
-          }}
-        >
-          <div className="eyebrow">TWIGGY GENIE</div>
-          <h2>{signup ? "Set your table." : "Welcome back."}</h2>
-          <p>
-            {signup
-              ? "Create your account and delivery profile."
-              : "Sign in to your kitchen."}
-          </p>
-          <div className="grid">
-            <label className="wide">
-              Email
-              <input name="email" type="email" autoComplete="email" required />
-            </label>
-            <label className="wide">
-              Password
-              <input
-                name="password"
-                type="password"
-                minLength={signup ? 12 : 1}
-                maxLength={128}
-                autoComplete={signup ? "new-password" : "current-password"}
-                placeholder={signup ? "At least 12 characters" : ""}
-                required
-              />
-            </label>
-            {signup && <ProfileFields />}
-          </div>
-          {error && <p role="alert">{error}</p>}
-          <button className="primary" disabled={busy}>
-            {busy ? "Please wait…" : signup ? "Create account →" : "Sign in →"}
-          </button>
-          <a className="quiet" href={signup ? "/login" : "/register"}>
-            {signup ? "Already registered? Sign in" : "New here? Register"}
-          </a>
-        </form>
+        <div className="auth-card">
+          <aside className="auth-media">
+            <img src="/images/harvest-bowl.jpg" alt="Fresh vegetable bowl" />
+          </aside>
+          <form
+            className="auth-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const data = fields(e.currentTarget);
+              B(true);
+              E("");
+              try {
+                const r = await api(
+                  signup ? "/auth/signup" : "/auth/login",
+                  "POST",
+                  data,
+                );
+                sessionStorage.clear();
+                sessionStorage.setItem("session", r.token);
+                location.assign("/dashboard");
+              } catch (err) {
+                E(err.message);
+              } finally {
+                B(false);
+              }
+            }}
+          >
+            <div className="eyebrow">
+              <i /> TWIGGY GENIE
+            </div>
+            <h2>{signup ? "Set your table." : "Welcome back."}</h2>
+            <p>
+              {signup
+                ? "Create your account and delivery profile."
+                : "Sign in to your kitchen."}
+            </p>
+            <div className="grid">
+              <label className="wide">
+                Email
+                <input name="email" type="email" autoComplete="email" required />
+              </label>
+              <label className="wide">
+                Password
+                <input
+                  name="password"
+                  type="password"
+                  minLength={signup ? 12 : 1}
+                  maxLength={128}
+                  autoComplete={signup ? "new-password" : "current-password"}
+                  placeholder={signup ? "At least 12 characters" : ""}
+                  required
+                />
+              </label>
+              {signup && <ProfileFields />}
+            </div>
+            {error && <p role="alert">{error}</p>}
+            <div className="auth-actions">
+              <button className="primary" disabled={busy}>
+                {busy
+                  ? "Please wait…"
+                  : signup
+                    ? "Create account →"
+                    : "Sign in →"}
+              </button>
+              <a className="quiet" href={signup ? "/login" : "/register"}>
+                {signup ? "Already registered? Sign in" : "New here? Register"}
+              </a>
+            </div>
+          </form>
+        </div>
       </main>
     </>
   );

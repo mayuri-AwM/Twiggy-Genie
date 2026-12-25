@@ -1,41 +1,73 @@
 # Running Genie
 
-Start the API on localhost:8000 from backend and Vite on localhost:5173 from frontend. Apply migrations first. Configure DATABASE_URL, JWT_SECRET, GEMINI_API_KEY and LLM_MODEL in the private backend environment. MCP_PUBLIC_URL should point at this backend's /mcp endpoint. VITE_API_URL is the API origin. Match FRONTEND_ORIGIN to the exact Vite origin.
+Start the API on `http://localhost:8000` from `backend/` and Vite on `http://localhost:5173` from `frontend/`. Apply migrations first. Configure `DATABASE_URL`, `JWT_SECRET`, `GEMINI_API_KEY`, `LLM_MODEL`, and optionally `UNSPLASH_ACCESS_KEY` in `backend/.env`. `MCP_PUBLIC_URL` should point at this backend's `/mcp` endpoint (`http://localhost:8000/mcp` locally). `VITE_API_URL` is the API origin in `frontend/.env`. Match `FRONTEND_ORIGIN` to the exact Vite or Vercel origin.
 
-## External clients
+## External MCP Clients
 
-POST /api/eval/token with the JSON profile from API_CONTRACT.md. Use the resulting token for the Authorization bearer header in MCP Inspector or a client that supports manually configured headers. Select Streamable HTTP and connect to http://localhost:8000/mcp. Tool discovery supplies the current input and output schemas.
+1. Call `POST /api/eval/token` with the JSON profile from [API_CONTRACT.md](API_CONTRACT.md).
+2. Copy the returned `token` and pass it as `Authorization: Bearer <token>` in MCP Inspector or a client supporting custom headers.
+3. Select **Streamable HTTP** and connect to `http://localhost:8000/mcp`.
 
-The MCP server exposes search_restaurants, get_menu, add_to_cart, update_cart, swap_dish, remove_from_cart, view_cart, preview_order, place_order, track_order, cancel_order, build_meal_combo and add_combo. See API_CONTRACT.md for current inputs and outputs.
+The MCP server exposes **14 typed tools**: `search_restaurants`, `get_menu`, `set_order_preferences`, `add_to_cart`, `update_cart`, `swap_dish`, `remove_from_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, `build_meal_combo`, and `add_combo`. See [API_CONTRACT.md](API_CONTRACT.md) for current inputs and outputs.
 
-## Agent and browser walkthrough
+## Agent and Browser Walkthrough
 
-Register with your delivery profile or sign in. Explore supports direct menu search. Genie discovers tools via an authenticated HTTP MCP client and sends their schemas to Gemini. The chat streams text, tool calls, structured results and usage events. Tool results persist with the conversation. A preview ends the current turn. A new explicit confirmation consumes the stored ID for the same user and conversation. The model's offered tool list excludes place_order. Database locks protect placement against duplicate requests.
+1. Open `/` to view the landing page (with hero imagery, 3-step overview, and Indian demo contact footer), or go to `/register` or `/login` (aligned split-card auth forms).
+2. After signing in, set **Order preferences** (diet and optional budget cap) for the current order before browsing **Explore** or chatting with **Genie**.
+3. **Genie**: Discovers MCP tools over authenticated HTTP and sends the safe tool subset (`SAFE_TOOLS`, excluding `place_order`) to Gemini. Streams text deltas, tool start/result traces, dish cards, combo cards, and token usage via SSE. Persists tool traces with the conversation (sending the last 16 messages and up to 3 favorites from delivered orders). A `preview_order` call ends the turn; only an explicit user confirmation (`yes`, `confirm`, etc.) consumes the stored `confirmation_id` (and > ₹2,000 orders require a second confirmation).
+4. **Explore**: Auto-loads compatible dishes in your delivery city, supports tokenized multi-word search, quick cuisine chips, partial-keyword fallback suggestions when an exact search misses, and per-restaurant menu browsing.
+5. **Voice & Combos**: Clicking **Dictate** starts continuous browser speech recognition (`en-IN`) with an animated listening panel and appends new dictation to existing composer text so you can pause and resume without losing words. Press **Send** explicitly. **Speak replies** reads final responses via `speechSynthesis`. Ask Genie for a meal combo to get same-restaurant options and add them atomically via **Add combo**.
+6. **Cart & Live Tracking**: The sticky right column shows **Live cart** quantity controls, warnings, itemized preview, and an inline **Order placed** / **Order tracking** timeline card (`GET /api/orders/{order_id}/stream`).
 
-Genie receives the last 16 messages and up to three favorites from the user's delivered orders. Ask for a combo to receive same-restaurant options, then use Add combo to add both items atomically. The cart panel shows current items and quantity controls. Review order shows items, total and ETA. Confirm separately. Orders shows history and live tracking. Profile edits update delivery preferences. Dictation, where supported, fills editable text. Press Send to submit it. Speech recognition may use the browser vendor's speech service. Speak replies is optional.
+## Automated Checks
 
-## Automated checks
-
-From backend, run `pytest` for unit tests. Set `RUN_DB_TESTS=1` and configure the test Neon DATABASE_URL to include the Neon integration tests, then run `pytest` again. The DB tests wrap test data in a transaction and roll it back. `tests/test_step4_6.py` covers authenticated MCP discovery and typed schemas, chat preview plus explicit confirmation streaming with a mocked Gemini client, and order-status SSE changes.
-
-From frontend, run `npm run test:e2e`. Playwright starts Vite and checks landing-to-register/login navigation, the unauthenticated dashboard redirect, and the mobile layout. Install the browser once with `npx playwright install chromium`.
-
-For a live Gemini check, run `python -m scripts.chat_smoke http://localhost:8000`. It consumes Gemini quota and places a simulated order. The MCP smoke check also creates evaluator users and an order.
-
-## Public deployment check
-
-After Render and Vercel are deployed and their origins are known, run from backend:
+From `backend/`:
 
 ```powershell
-python -m scripts.deployment_smoke https://YOUR-API.onrender.com https://YOUR-APP.vercel.app
+# Offline unit tests (11 passed, 9 DB tests skipped)
+.\.venv\Scripts\python.exe -m pytest -v
+
+# Full suite including Neon PostgreSQL integration tests (20 tests; writes roll back)
+$env:RUN_DB_TESTS = "1"
+.\.venv\Scripts\python.exe -m pytest -v
 ```
 
-This checks public frontend delivery, backend health, unauthenticated MCP rejection, then calls the authenticated MCP smoke flow. It creates evaluator users and a simulated order. For live public Gemini streaming, separately run the chat smoke script against the public API; this consumes Gemini quota. A local passing check does not establish public deployment availability.
+`tests/test_step4_6.py` covers authenticated MCP discovery (using `app.router.lifespan_context` with ASGI transport) and typed schemas, chat preview plus explicit confirmation streaming with a mocked Gemini client, and order-status SSE transitions. `test_images.py`, `test_catalogue_search.py`, and `test_order_preferences.py` cover dish image caching, tokenized search, and per-order preference enforcement.
 
-## Gemini quotas and project access
+From `frontend/`:
 
-Genie's live request code reports 429 as a request-limit response. Google calculates rate limits by model, project and usage tier, and says published limits are not guaranteed; inspect the active project in AI Studio's Rate limits dashboard. A public documentation page cannot reveal the quota or free-tier eligibility of the private project behind GEMINI_API_KEY. Do not record API keys or project secrets in test output. See Google's [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits) and [pricing](https://ai.google.dev/gemini-api/docs/pricing) pages for current policy. The API contract intentionally avoids pinning changing RPM, TPM, RPD or pricing values.
+```powershell
+npx.cmd playwright install chromium   # once
+npm.cmd run build
+npm.cmd run test:e2e
+```
+
+Playwright passes **5 tests** across `e2e.spec.js` and `ordering.spec.js`: landing/footer & auth navigation, unauthenticated `/dashboard` redirect, mobile viewport fit, aligned Login/Register cards on desktop & mobile, and the full mocked ordering + tracking timeline flow.
+
+For live smoke checks against a running backend on port `8000`:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.mcp_smoke http://127.0.0.1:8000
+.\.venv\Scripts\python.exe -m scripts.chat_smoke http://127.0.0.1:8000
+```
+
+(`chat_smoke` consumes Gemini quota and creates one simulated order; `mcp_smoke` creates two evaluator users and one simulated order.)
+
+## Public Deployment Check
+
+After Render and Vercel are deployed, run from `backend/`:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.deployment_smoke https://YOUR-API.onrender.com https://YOUR-APP.vercel.app
+```
+
+This checks public frontend delivery, backend `/health`, unauthenticated `/mcp` rejection (`401`), and the full `mcp_smoke` ordering flow.
+
+## Gemini Quotas and Dish Images
+
+- Genie reports HTTP `429` from Gemini as a rate-limit message. Published free-tier limits vary by model, project, and usage tier; inspect the active project in Google AI Studio.
+- Dish thumbnails come from `POST /api/images/dishes`, which strips size/combo suffixes to normalize the 3,000 catalogue dishes into 47 base dish keys, caches results in Neon (`dish_images`), and falls back to `/images/food-illustration.svg` if `UNSPLASH_ACCESS_KEY` is unset or rate-limited.
 
 ## Artwork
 
-The landing page uses a locally served food photograph from [Unsplash](https://images.unsplash.com/photo-1512621776951-a57141f2eefd). The layout, typography and colors are specific to Twiggy Genie.
+The landing and auth pages use a locally served food photograph from [Unsplash](https://images.unsplash.com/photo-1512621776951-a57141f2eefd) along with custom Twiggy Genie logo/favicon assets in `frontend/public/images/`.

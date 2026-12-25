@@ -26,7 +26,7 @@ All routes below require a bearer token. Amounts are INR. Item prices come from 
 
 | Method and route | Request and behavior |
 |---|---|
-| GET /api/restaurants | Search the profile city and open restaurants. Optional query, cuisine, diet, max_price, min_rating, min_spice, max_eta_minutes and limit. Returns restaurants and up to five matching dishes per result. |
+| GET /api/restaurants | Search the profile city and open restaurants. Supports tokenized multi-word query, optional cuisine, diet, max_price, min_rating, min_spice, max_eta_minutes and limit. Returns restaurants and up to five variant-grouped dishes per result. |
 | GET /api/restaurants/{restaurant_id}/menu | Same filters, with limit applied to dishes. Can browse menus outside the delivery city. Profile dietary and allergen restrictions apply. |
 | GET /api/cart | Current version, items, total, ETA, cap and validation warnings. |
 | POST /api/cart/items | dish_id, optional positive quantity (default 1), optional max_total to tighten the cap. |
@@ -41,6 +41,7 @@ All routes below require a bearer token. Amounts are INR. Item prices come from 
 | GET /api/orders | Most recent orders owned by caller, optional limit. |
 | GET /api/orders/{order_id} | Current status, timeline, estimated arrival and purchased item snapshots. |
 | POST /api/orders/{order_id}/cancel | Cancel before OUT_FOR_DELIVERY. Repeated cancellation returns the cancelled order. |
+| POST /api/images/dishes | Batch dish image lookup (`names[]`, max 60). Normalizes variant suffixes, reads memory + `dish_images` PostgreSQL cache, and queries Unsplash server-side when `UNSPLASH_ACCESS_KEY` is configured. |
 
 Rejected business actions use detail.code, for example ALLERGEN_BLOCKED, DIET_VIOLATION, BUDGET_EXCEEDED, CLOSED_RESTAURANT and INVALID_CONFIRMATION. Unknown allergen labels prevent safe recommendations until resolved. Safety checks use catalogue labels. Restaurant descriptions are excluded from commerce responses.
 
@@ -61,7 +62,7 @@ POST and GET /mcp use authenticated MCP Streamable HTTP. Send Authorization: Bea
 | preview_order | Optional max_total |
 | place_order | confirmation_id from a valid, unexpired preview belonging to this user |
 | track_order, cancel_order | order_id |
-| build_meal_combo | max_total, optional quantity_each and max_eta_minutes |
+| build_meal_combo | max_total, optional quantity_each, max_eta_minutes and min_spice |
 | add_combo | first_dish_id, second_dish_id, quantity_each, max_total |
 
 Business rejections are MCP tool errors. The model is not allowed to call place_order; the server places only after the user's explicit confirmation of a preview. Database checks enforce preview ownership, expiry, cart/profile version and replay protection regardless of client behavior.
@@ -83,6 +84,8 @@ POST /api/chat/stream requires authentication and accepts {"conversation_id": "<
 The server discovers MCP tools over authenticated HTTP and provides the safe subset to Gemini. The user must request a fresh preview and explicitly say yes before placement. A bare yes without a pending preview does not place an order. Conversations are user-scoped and reject concurrent turns.
 
 GET /api/orders/{order_id}/stream requires authentication and emits order_status events containing the current order while its status changes. It stops at DELIVERED or CANCELLED. Orders are owner-scoped.
+
+GET /api/chat/{conversation_id}/messages requires authentication and returns up to the latest 40 persisted messages (role, content, tool events) for an owned conversation.
 
 ## Gemini and deployment limits
 

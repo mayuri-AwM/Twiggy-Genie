@@ -1,7 +1,7 @@
 export function Brand() {
   return (
-    <a className="brand" href="/">
-      <span className="mark">✳</span>Twiggy<span>Genie</span>
+    <a className="brand" href="/" aria-label="Twiggy Genie">
+      <img className="brand-logo" src="/images/logo.png" alt="Twiggy Genie" />
     </a>
   );
 }

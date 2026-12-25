@@ -4,6 +4,7 @@ test("order preferences, restaurant choices, and tracking", async ({ page }) => 
   const empty = { items: [], total: 0, warnings: [], preferences_set: false, order_diet: null, max_total: null };
   let cart = { ...empty };
   let orders = [];
+  let sawSpicySearch = false;
   const orderId = "00000000-0000-0000-0000-000000000001";
   await page.addInitScript(() => sessionStorage.setItem("session", "test-token"));
   await page.route("**/api/**", async (route) => {
@@ -19,7 +20,7 @@ test("order preferences, restaurant choices, and tracking", async ({ page }) => 
       cart = { ...cart, preferences_set: true, order_diet: prefs.diet, max_total: prefs.max_total };
       body = cart;
     } else if (path === "/restaurants") {
-      expect(url.searchParams.get("min_spice")).toBe("3");
+      if (url.searchParams.get("min_spice") === "3") sawSpicySearch = true;
       const dish = { name: "Masala Dosa (Regular)", allergens: [], price: 100, eta_minutes: 25 };
       body = { restaurants: [
         { id: "R001", name: "Dosa House", matching_dishes: [{ ...dish, id: "D0001", restaurant_id: "R001" }] },
@@ -49,13 +50,15 @@ test("order preferences, restaurant choices, and tracking", async ({ page }) => 
   await page.getByRole("button", { name: "Explore" }).click();
   await page.getByLabel("Dish or cuisine").fill("spicy");
   await page.getByRole("button", { name: "Search" }).click();
+  await expect.poll(() => sawSpicySearch).toBe(true);
   await expect(page.getByText("Masala Dosa", { exact: true })).toHaveCount(1);
   await page.getByRole("combobox", { name: "Restaurant for Masala Dosa" }).selectOption("D0002");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("button", { name: /Review order/ }).click();
   await page.getByRole("button", { name: "Confirm order" }).click();
-  await expect(page.getByText(/Order placed!/).first()).toBeVisible();
-  await page.locator(".placed-order").getByRole("button", { name: "Track order" }).click();
+  await expect(page.locator(".placed-order").getByText(/Order placed/i)).toBeVisible();
+  await expect(page.locator(".cart").getByRole("button", { name: /Order placed/i })).toBeDisabled();
+  await page.locator(".placed-order").getByRole("button", { name: /Track order/ }).click();
   await expect(page.getByRole("list", { name: "Order status timeline" })).toBeVisible();
   await expect(page.locator('.tracking-timeline [aria-current="step"]')).toHaveText(/delivered/i);
 });

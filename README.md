@@ -1,22 +1,109 @@
-﻿# Twiggy Genie
+# Twiggy Genie
 
-A food ordering assistant that will share authenticated MCP tools with external clients.
+An AI-powered food-ordering web application and authenticated remote MCP server backed by Neon PostgreSQL and Google Gemini. Users can discover dishes, customize carts, build meal combos, dictate requests by voice, review itemized previews, explicitly confirm orders, and track live delivery progress—while external MCP clients invoke the same guarded commerce tools over Streamable HTTP.
 
-The browser currently shows a connection check. The authenticated FastAPI backend supports profiles, menu search, cart edits and simulated orders.
+## Key Capabilities
 
-## Local setup on Windows
+- **Authentication & Evaluator Tokens (`M1`)**: Argon2id signup/login with 1-hour HS256 bearer tokens, delivery profiles (city, address, coordinates, diet, normalized allergens, default budget), persistent DB rate limits, and isolated `POST /api/eval/token` provisioning.
+- **Guarded Commerce (`M2`, `M5`)**: Tokenized multi-word search across open restaurants in the delivery city, per-order diet & budget preferences (`ORDER_PREFERENCES_REQUIRED`), variant-grouped dish cards with restaurant selector, server-calculated totals and Haversine ETAs (20 km/h + max prep time), single-restaurant cart locking, atomic swaps, closed-restaurant/diet/allergen rejections, 5-minute single-use `confirmation_id` previews, > ₹2,000 step-up confirmation (`CONFIRM_AGAIN`), and timestamp-derived order tracking + cancellation.
+- **Remote MCP Server (`M3`)**: Mounted at `/mcp` using the official MCP Python SDK (`stateless_http=True`, `json_response=True`) with per-request `Authorization: Bearer <token>` isolation and 14 typed Pydantic tools (the 8 mandatory ordering tools plus `set_order_preferences`, `update_cart`, `swap_dish`, `remove_from_cart`, `build_meal_combo`, and `add_combo`).
+- **Genie AI Agent (`M4`, `G1`–`G3`)**: Streams responses over `POST /api/chat/stream` (`text/event-stream`), discovers tools through the live `/mcp` HTTP client, excludes `place_order` from the LLM tool list until explicit user confirmation (`yes`), reads the last 16 messages + top 3 delivered order favorites, and streams order lifecycle updates via `GET /api/orders/{order_id}/stream`.
+- **Voice, Combos & Dish Images**: Continuous browser Web Speech API dictation (`en-IN`) with an interactive listening panel, optional speech synthesis replies, atomic two-dish `build_meal_combo` / `add_combo` builder, and Unsplash dish thumbnails cached in PostgreSQL (`dish_images`).
 
-From the repository root, start the backend in PowerShell.
+## Repository Structure
+
+```text
+Twiggy-Genie/
+├── backend/
+│   ├── app/
+│   │   ├── main.py            # FastAPI app, CORS, health, mounted /mcp transport
+│   │   ├── config.py          # Pydantic settings from backend/.env
+│   │   ├── db.py              # SQLAlchemy + psycopg engine configuration
+│   │   ├── models.py          # Reflected ORM tables
+│   │   ├── security.py        # Argon2id hashing and JWT create/verify
+│   │   ├── profile_types.py   # Diets, allergens, city centers, request schemas
+│   │   ├── auth_api.py        # Signup, login, profile, /api/eval/token, rate limits
+│   │   ├── catalogue.py       # Tokenized search, dietary/allergen checks, ETA
+│   │   ├── commerce.py        # Transactional Cart, previews, order lifecycle
+│   │   ├── commerce_api.py    # REST commerce & order endpoints
+│   │   ├── images_api.py      # Authenticated Unsplash dish image proxy + DB cache
+│   │   ├── mcp_models.py      # Typed MCP tool output models
+│   │   ├── mcp_server.py      # 14 MCP tools + bearer-token ASGI wrapper
+│   │   ├── mcp_client.py      # Streamable HTTP MCP client helper
+│   │   └── chat.py            # Gemini streaming loop, SSE tracking, combos
+│   ├── migrations/            # 001_initial.sql through 007_require_order_preferences.sql
+│   ├── scripts/
+│   │   ├── database.py        # check, migrate, seed, verify CLI
+│   │   ├── mcp_smoke.py       # Live /mcp end-to-end smoke test
+│   │   ├── chat_smoke.py      # 3-turn live Gemini streaming smoke test
+│   │   └── deployment_smoke.py# Public Render + Vercel smoke test
+│   ├── tests/                 # 20 pytest unit & Neon integration tests
+│   ├── requirements.txt
+│   └── .env.example
+├── frontend/
+│   ├── public/images/         # Logo, favicon, hero bowl, food illustration
+│   ├── src/
+│   │   ├── main.jsx           # Landing, footer, Login & Register split cards
+│   │   ├── dashboard.jsx      # Genie chat, Explore, Orders, Profile, Live cart
+│   │   ├── shared.jsx         # Brand logo and delivery profile form fields
+│   │   ├── api.js             # Fetch wrapper, SSE reader, dish image cache
+│   │   └── styles.css         # Poppins + Georgia typography and responsive layout
+│   ├── tests/                 # 5 Playwright E2E specs (e2e.spec.js, ordering.spec.js)
+│   ├── package.json
+│   ├── playwright.config.js
+│   ├── vercel.json
+│   └── .env.example
+├── data/                      # Official 120 restaurants, 3,000 dishes, 40 intents
+├── docs/                      # Detailed architecture, API, DB, and walkthrough docs
+├── ARCHITECTURE.md
+├── render.yaml                # Render deployment blueprint
+└── README.md
+```
+
+## Configuration
+
+Copy each `.env.example` to `.env` in the same directory and fill in your values. Keep all secrets in `backend/.env` only—never expose keys in `frontend/.env` (`VITE_*`).
+
+### `backend/.env`
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Neon PostgreSQL connection string (`postgresql://...` or `postgresql+psycopg://...`, SSL preserved) |
+| `JWT_SECRET` | Signing secret generated from at least 32 random bytes |
+| `GEMINI_API_KEY` | Google Gemini API key for tool-calling chat (`POST /api/chat/stream`) |
+| `LLM_MODEL` | Gemini model ID (for example `gemini-2.5-flash` or `gemini-3.5-flash-lite`) |
+| `FRONTEND_ORIGIN` | Exact frontend origin allowed by CORS and MCP transport security (default `http://localhost:5173`) |
+| `MCP_PUBLIC_URL` | Public or local `/mcp` URL used by the backend MCP client (default `http://localhost:8000/mcp`) |
+| `UNSPLASH_ACCESS_KEY` | Optional Unsplash API Access Key for cached dish thumbnails (falls back to food illustration if unset) |
+
+### `frontend/.env`
+
+| Variable | Purpose |
+|---|---|
+| `VITE_API_URL` | Backend API base origin (default `http://localhost:8000`) |
+
+## Local Setup on Windows (PowerShell)
+
+### 1. Backend setup, migrations, and seed
+
+From the repository root:
 
 ```powershell
 Set-Location backend
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m scripts.database check
+.\.venv\Scripts\python.exe -m scripts.database migrate
+.\.venv\Scripts\python.exe -m scripts.database seed
+.\.venv\Scripts\python.exe -m scripts.database verify
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
-In a second PowerShell window at the repository root, start the browser app with Node 22.23.3 and npm.
+Backend runs at `http://localhost:8000` (`GET /health`, `POST /api/eval/token`, `POST /mcp`).
+
+### 2. Frontend setup and dev server
+
+In a second PowerShell window from the repository root:
 
 ```powershell
 Set-Location frontend
@@ -24,16 +111,74 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open http://localhost:5173 and look for **API connected**. The page calls http://localhost:8000/health. Use **Check again** after restarting the backend. Run `npm.cmd run build` in frontend to create a production bundle.
+Open `http://localhost:5173`. Run `npm.cmd run build` in `frontend/` to generate the production bundle (`dist/`).
 
-## Configuration
+## Connecting an External MCP Client
 
-Defaults support local development. For overrides, copy each .env.example to .env in the same directory. Keep database credentials, signing secrets and the Gemini key in backend/.env only. Never put secrets in VITE_ variables. Match FRONTEND_ORIGIN to the browser origin exactly.
+1. Provision an isolated evaluator bearer token:
 
-See [architecture](ARCHITECTURE.md), [milestones](docs/IMPLEMENTATION_PLAN.md) and [API contract](docs/API_CONTRACT.md).
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://localhost:8000/api/eval/token" `
+  -ContentType "application/json" `
+  -Body '{"diet":"veg","allergens":["peanut"],"city":"Pune","budget":500}'
+```
 
-Database setup and seed verification are available in [database instructions](docs/DATABASE.md). Neon schema and official catalogue are now initialized.
+2. Launch MCP Inspector (`npx @modelcontextprotocol/inspector`), select **Streamable HTTP**, enter `http://localhost:8000/mcp` (or your deployed `/mcp` URL), and pass `Authorization: Bearer <token>`.
+3. Discover all 14 typed tools (`search_restaurants`, `get_menu`, `set_order_preferences`, `add_to_cart`, `update_cart`, `swap_dish`, `remove_from_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, `build_meal_combo`, `add_combo`).
 
-Signup, login, profiles and evaluator tokens are now implemented. Set JWT_SECRET in the private backend environment to a random value generated from at least 32 random bytes. See docs/API_CONTRACT.md for requests. Run the backend tests from backend with RUN_DB_TESTS=1 for the database integration suite. The remote MCP transport follows in Step 4.
+## Testing and Verification
 
-Step 3 adds authenticated restaurant search, menus, cart edits, order preview, placement, tracking and cancellation. Start with GET /api/restaurants using an evaluator bearer token. See docs/API_CONTRACT.md for parameters and docs/AI_WALKTHROUGH.md for confirmation and simulator behavior.
+### Backend unit & Neon integration tests (`backend/`)
+
+```powershell
+# Offline/mocked unit tests (11 passed, 9 DB tests skipped)
+.\.venv\Scripts\python.exe -m pytest -v
+
+# Full suite including Neon PostgreSQL integration tests (20 tests; writes roll back)
+$env:RUN_DB_TESTS = "1"
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+Latest verified run with `RUN_DB_TESTS=1`: **20 passed** (`test_auth.py`, `test_catalogue_search.py`, `test_commerce.py`, `test_database.py`, `test_health.py`, `test_images.py`, `test_order_preferences.py`, `test_step4_6.py`).
+
+### Live smoke checks (`backend/`, with server running)
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.mcp_smoke http://127.0.0.1:8000
+.\.venv\Scripts\python.exe -m scripts.chat_smoke http://127.0.0.1:8000
+```
+
+- `scripts.mcp_smoke`: verified auth rejection (`401`), typed tool discovery, search, menu, cart, preview, cross-user isolation, replay protection, and cancellation.
+- `scripts.chat_smoke`: verified a 3-turn live Gemini order (`get_menu` → `add_to_cart` + `preview_order` → `place_order` on explicit `yes`).
+
+### Frontend build & Playwright E2E (`frontend/`)
+
+```powershell
+npx.cmd playwright install chromium   # once
+npm.cmd run build
+npm.cmd run test:e2e
+```
+
+Latest verified run: `vite build` succeeded; Playwright passed **5 / 5** tests across [e2e.spec.js](frontend/tests/e2e.spec.js) and [ordering.spec.js](frontend/tests/ordering.spec.js) (landing/footer navigation, auth card desktop & mobile alignment, unauthenticated redirect, and mocked full ordering + SSE tracking flow).
+
+### Public deployment check (`backend/`)
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.deployment_smoke https://YOUR-API.onrender.com https://YOUR-APP.vercel.app
+```
+
+## Deployment Notes & Known Limitations
+
+- **Render (`render.yaml`) + Vercel (`frontend/vercel.json`) + Neon**: Render free web services sleep after ~15 minutes of inactivity and can take ~60 seconds on cold start. Keep `FRONTEND_ORIGIN` and `MCP_PUBLIC_URL` matched exactly to your deployed HTTPS origins.
+- **Automated intent evaluation (`M6`)**: `data/intents.json` (40 official scenarios) is verified in place, while a standalone `evals/run_evals.py` batch harness has not yet been added.
+- **API quotas**: Gemini and Unsplash rate limits depend on the configured API project keys; dish image queries cache normalized base dish names in Neon (`dish_images`) to minimize Unsplash calls.
+
+## Documentation Index
+
+- [Architecture](ARCHITECTURE.md)
+- [API & MCP Contract](docs/API_CONTRACT.md)
+- [Database Setup & Migrations](docs/DATABASE.md)
+- [Running Genie & Verification](docs/GENIE.md)
+- [Implementation Checkpoints](docs/IMPLEMENTATION_PLAN.md)
+- [Development Log](docs/DEVELOPMENT_LOG.md)
+- [AI Walkthrough Notes](docs/AI_WALKTHROUGH.md)
