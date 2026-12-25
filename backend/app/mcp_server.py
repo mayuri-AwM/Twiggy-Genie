@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
@@ -30,9 +31,15 @@ async def commerce(model, operation):
             with auth_api.engine().begin() as conn:
                 return model.model_validate(operation(conn, owner_context.get()))
         except HTTPException as exc:
-            raise ValueError(exc.detail.get("code", "REJECTED") if isinstance(exc.detail, dict) else "REJECTED") from None
+            code = exc.detail.get("code", "REJECTED") if isinstance(exc.detail, dict) else "REJECTED"
+            guidance = {
+                "ORDER_NOT_FOUND": "Order not found for this account. Use the same bearer token that placed the order.",
+                "CANCELLATION_WINDOW_CLOSED": "This order is already out for delivery or delivered and cannot be cancelled.",
+                "INVALID_CONFIRMATION": "Preview the order again using the same account before placing it.",
+            }.get(code, "The request was rejected.")
+            raise ToolError(f"{code}: {guidance}") from None
         except SQLAlchemyError:
-            raise ValueError("DATABASE_UNAVAILABLE") from None
+            raise ToolError("DATABASE_UNAVAILABLE: Please try again later.") from None
     return await run_in_threadpool(execute)
 
 

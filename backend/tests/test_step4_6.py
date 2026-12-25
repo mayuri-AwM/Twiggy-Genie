@@ -54,6 +54,23 @@ def test_mcp_requires_auth_and_discovers_typed_tools(isolated, monkeypatch):
                 cart = await client.call_tool("view_cart", {})
                 assert not cart.is_error
                 assert cart.structured_content["items"] == []
+                missing = await client.call_tool("cancel_order", {"order_id": str(uuid4())})
+                assert missing.is_error
+                assert "ORDER_NOT_FOUND" in missing.content[0].text
+                assert "same bearer token" in missing.content[0].text
+
+                added = await client.call_tool("add_to_cart", {"dish_id": "D0001"})
+                assert not added.is_error
+                preview = await client.call_tool("preview_order", {})
+                assert not preview.is_error
+                placed = await client.call_tool("place_order", {
+                    "confirmation_id": preview.structured_content["confirmation_id"]
+                })
+                assert not placed.is_error
+                order_id = placed.structured_content["order_id"]
+                cancelled = await client.call_tool("cancel_order", {"order_id": order_id})
+                assert not cancelled.is_error
+                assert cancelled.structured_content["status"] == "CANCELLED"
 
     asyncio.run(discover())
 
