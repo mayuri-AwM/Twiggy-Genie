@@ -1,4 +1,4 @@
-﻿"""Run against a configured backend with Gemini. Creates one simulated order."""
+"""Run against a configured backend with Gemini. Creates one simulated order."""
 import json
 import sys
 import httpx
@@ -21,7 +21,7 @@ with httpx.Client(timeout=125) as client:
                 if e["type"]=="tool_result":
                     names.append(e["name"])
                     assert "error" not in e["result"], e["name"]
-                assert e["type"]!="error", "Agent returned an error"
+                assert e["type"]!="error", f"Agent returned an error: {e.get('text')}"
         print("Turn tools:",names)
         count=len(client.get(base+"/orders").json()["orders"])
         assert count == (1 if message=="yes" else 0)
