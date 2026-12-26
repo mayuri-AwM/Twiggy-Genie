@@ -9,5 +9,5 @@ Work in order. Each step depends on the preceding checkpoint.
 4. **M3 (Done)** — Remote authenticated Streamable HTTP `/mcp` server exposing 17 typed tools with per-token isolation and live `scripts.mcp_smoke` verification.
 5. **M4 (Done)** — Gemini agent loop over `/mcp` (`SAFE_TOOLS` excluding `place_order`), multi-turn edits/clarification, explicit confirmation gate, and live `scripts.chat_smoke` verification.
 6. **Web & Extras (Done)** — Streaming SSE chat + tool trace (`G1`), delivered favorites memory (`G2`), live SSE order timeline (`G3`), continuous Web Speech dictation + speech synthesis, atomic Meal Combo Builder, Unsplash cached dish thumbnails, aligned Login/Register cards, TwiggyGenie logo/favicon, and Indian landing footer.
-7. **M6 (Pending)** — Automated batch evaluation script (`evals/run_evals.py`) executing 25+ intents from `data/intents.json` with latency, violation, tool-call, and cost metrics.
+7. **M6 (Implemented, review required)** — Automated batch evaluation script (`evals/run_evals.py`) executing 25+ intents from `data/intents.json` with latency, violation, tool-call, and cost metrics.
 8. **Release (Ready for deploy)** — `render.yaml`, `frontend/vercel.json`, and `scripts.deployment_smoke` are ready; verify public Render/Vercel/Neon URLs once deployed.

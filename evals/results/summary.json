@@ -1,0 +1,15 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "environment": "http://127.0.0.1:8765",
+  "executed": 25,
+  "skipped": 15,
+  "PASS": 0,
+  "FAIL": 1,
+  "REVIEW": 24,
+  "automated_pass_rate_pct": 0.0,
+  "constraint_violations": 0,
+  "average_tool_calls": 2.24,
+  "average_latency_ms": 17092,
+  "cost": "Unknown; provider billing is not available to this script",
+  "notes": "Conservative review of the recorded run: empty carts require response-quality review. Original run did not retain reply text. No cart violations were observed; this does not establish suggestion safety."
+}

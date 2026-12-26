@@ -182,7 +182,7 @@ The default browser tests cover navigation, mobile layout, unauthenticated redir
 ## Deployment Notes & Known Limitations
 
 - **Render (`render.yaml`) + Vercel (`frontend/vercel.json`) + Neon**: Render free web services sleep after ~15 minutes of inactivity and can take ~60 seconds on cold start. Keep `FRONTEND_ORIGIN` and `MCP_PUBLIC_URL` matched exactly to your deployed HTTPS origins.
-- **Automated intent evaluation (`M6`)**: `data/intents.json` (40 official scenarios) is verified in place, while a standalone `evals/run_evals.py` batch harness has not yet been added.
+- **Automated intent evaluation (M6)**: See the evaluation results and limitations below.
 - **API quotas**: Gemini and Unsplash rate limits depend on the configured API project keys; dish image queries cache normalized base dish names in Neon (`dish_images`) to minimize Unsplash calls.
 
 ## Documentation Index
@@ -216,7 +216,7 @@ In PowerShell, request a fresh isolated test profile. The returned token is priv
 
 ~~~powershell
 $api = "https://twiggy-genie-nmrh.onrender.com"
-$profile = @{ diet = "veg"; allergens = @("peanut"); city = "Pune"; budget = 500 } | ConvertTo-Json
+$profile = @{ diet = "veg"; allergens = @("peanut"); city = "Bengaluru"; budget = 1500 } | ConvertTo-Json
 $token = (Invoke-RestMethod -Method Post -Uri "$api/api/eval/token" -ContentType "application/json" -Body $profile).token
 npx @modelcontextprotocol/inspector
 ~~~
@@ -227,7 +227,7 @@ Choose **Streamable HTTP**, set the URL to the MCP endpoint above, and add the h
 |---|---|
 | search_restaurants | {"query":"dosa"} |
 | get_menu | {"restaurant_id":"R001"} |
-| set_order_preferences | {"diet":"veg","max_total":500} |
+| set_order_preferences | {"diet":"veg","max_total":1500} |
 | add_to_cart | {"dish_id":"D0001","quantity":1} |
 | update_cart | {"dish_id":"D0001","quantity":2} |
 | swap_dish | {"dish_id":"D0001","replacement_dish_id":"<compatible same-restaurant ID>"} |
@@ -237,8 +237,8 @@ Choose **Streamable HTTP**, set the URL to the MCP endpoint above, and add the h
 | place_order | {"confirmation_id":"<fresh preview ID>"} after approval |
 | track_order | {"order_id":"<placed order ID>"} |
 | cancel_order | {"order_id":"<placed order ID>"} while cancellable |
-| build_meal_combo | {"max_total":500,"quantity_each":1} |
-| add_combo | {"first_dish_id":"<ID>","second_dish_id":"<ID>","quantity_each":1,"max_total":500} using a returned combo |
+| build_meal_combo | {"max_total":1500,"quantity_each":1} |
+| add_combo | {"first_dish_id":"<ID>","second_dish_id":"<ID>","quantity_each":1,"max_total":1500} using a returned combo |
 | get_contextual_suggestions | {} |
 | create_group_order | {"name":"Lunch","restaurant_id":"<open restaurant ID>","budget":500} |
 | view_group_cart | {"group_id":"<created group ID>"} |
@@ -281,7 +281,8 @@ sequenceDiagram
     AI->>MCP: Typed tool calls
     MCP->>DB: Apply shared commerce rules
     MCP-->>AI: Tool results
-    AI-->>Web: SSE text, trace and preview
+    AI-->>API: Stream text, trace and preview
+    API-->>Web: SSE updates
     User->>Web: Explicit confirmation
     Web->>API: Confirm
     API->>MCP: Place with confirmation ID
@@ -307,3 +308,21 @@ flowchart TD
 ### Performance measurements
 
 Open DevTools Network and compare the first request after idle with subsequent requests. API header timings appear in the console as `[Twiggy timing]` and in Performance measures. Render logs include Gemini first-chunk and generation durations when the Uvicorn info logger is enabled. These timings exclude payloads and credentials. Food photos below the viewport load lazily. Cart, profile and order history update independently as requests finish.
+
+### Step 7 evaluation and production verification
+
+The public MCP check executed all 17 tools successfully against Render. It creates an isolated evaluator, a simulated order that is cancelled, and a group. To repeat from backend/
+
+~~~powershell
+.\.venv\Scripts\python.exe -m scripts.mcp_full_check https://twiggy-genie-nmrh.onrender.com
+~~~
+
+The M6 runner sends the original intents to the Genie stream, checks cart and order state, and writes JSON, CSV and a summary. It requires a trusted test backend with EVAL_API_KEY configured and the same value in the shell. Public evaluator tokens cannot access Gemini chat. Use a disposable database and check Gemini quota before running. From the repository root
+
+~~~powershell
+.\backend\.venv\Scripts\python.exe -m evals.run_evals --base http://127.0.0.1:8000 --limit 25 --model-label YOUR_MODEL
+~~~
+
+The recorded local live-Gemini run executed 25 of 40 cases with gemini-3.5-flash-lite. It used the configured database and a temporary trusted evaluator key. The conservative results are 0 automatically passed, 24 requiring response review and 1 execution failure. No cart violations were observed. Empty carts do not establish that suggestions were safe or tasks succeeded. The original run did not retain reply text. The runner now retains it for future manual review. Billing cost is unknown. See [summary](evals/results/summary.json), [case results](evals/results/results.json) and [CSV](evals/results/results.csv).
+
+A separate live three-turn Genie smoke test passed with menu lookup, add and preview, then placement after explicit confirmation. The batch results are local, and the MCP tool check is against production.
