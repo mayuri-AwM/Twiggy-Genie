@@ -200,3 +200,110 @@ The default browser tests cover navigation, mobile layout, unauthenticated redir
 Sign in and save your ordering preferences. Overview combines time and city weather suggestions with the live cart and recent orders. Existing links to `/dashboard` still open Genie Chat.
 
 In Group Orders choose a restaurant, create a group and copy its invitation. The host can copy the same URL repeatedly. Reactivating it after two hours also restores access for previous recipients until the next expiry. Closing the group or placing the order ends access through the link. Open it in a second browser session, sign in, join and add a dish. The host sees the change live and can review and confirm. Both sessions can follow the simulated status. See the [API contract](docs/API_CONTRACT.md#dashboard-extensions) for permissions, limits and endpoint details.
+
+## Live judging guide
+
+- Website — https://twiggy-genie-accio-project.vercel.app
+- API — https://twiggy-genie-nmrh.onrender.com
+- MCP endpoint — https://twiggy-genie-nmrh.onrender.com/mcp
+- API reference — [API_CONTRACT.md](docs/API_CONTRACT.md)
+
+Render free instances may take around a minute to wake after inactivity. Open /health first if the first request is slow.
+
+### Test MCP with Inspector
+
+In PowerShell, request a fresh isolated test profile. The returned token is private. Do not paste it into screenshots or commits.
+
+~~~powershell
+$api = "https://twiggy-genie-nmrh.onrender.com"
+$profile = @{ diet = "veg"; allergens = @("peanut"); city = "Pune"; budget = 500 } | ConvertTo-Json
+$token = (Invoke-RestMethod -Method Post -Uri "$api/api/eval/token" -ContentType "application/json" -Body $profile).token
+npx @modelcontextprotocol/inspector
+~~~
+
+Choose **Streamable HTTP**, set the URL to the MCP endpoint above, and add the header **Authorization** with value **Bearer <token>** using the value of $token. Connect and list tools. Start with search_restaurants, then use returned IDs for menu and cart actions. Use a fresh token for an independent cart. The example IDs below must be replaced with IDs returned for your profile.
+
+| Tool | Example arguments or check |
+|---|---|
+| search_restaurants | {"query":"dosa"} |
+| get_menu | {"restaurant_id":"R001"} |
+| set_order_preferences | {"diet":"veg","max_total":500} |
+| add_to_cart | {"dish_id":"D0001","quantity":1} |
+| update_cart | {"dish_id":"D0001","quantity":2} |
+| swap_dish | {"dish_id":"D0001","replacement_dish_id":"<compatible same-restaurant ID>"} |
+| remove_from_cart | {"dish_id":"<current dish ID>"} |
+| view_cart | {} |
+| preview_order | {} |
+| place_order | {"confirmation_id":"<fresh preview ID>"} after approval |
+| track_order | {"order_id":"<placed order ID>"} |
+| cancel_order | {"order_id":"<placed order ID>"} while cancellable |
+| build_meal_combo | {"max_total":500,"quantity_each":1} |
+| add_combo | {"first_dish_id":"<ID>","second_dish_id":"<ID>","quantity_each":1,"max_total":500} using a returned combo |
+| get_contextual_suggestions | {} |
+| create_group_order | {"name":"Lunch","restaurant_id":"<open restaurant ID>","budget":500} |
+| view_group_cart | {"group_id":"<created group ID>"} |
+
+For a safe ordering test, preview before placing and confirm only when ready. Over ₹2,000 requires another preview/confirmation. Invalid, reused or other users’ confirmation IDs must fail. Group invitations and group checkout are available in the web dashboard.
+
+### REST and Genie walkthrough
+
+The [API contract](docs/API_CONTRACT.md) lists request bodies, authentication and response behavior. Check the public process with:
+
+~~~powershell
+Invoke-RestMethod "$api/health"
+Invoke-RestMethod -Uri "$api/api/restaurants?query=dosa" -Headers @{ Authorization = "Bearer $token" }
+~~~
+
+In the website, register or sign in, set order preferences, then try these Genie prompts in sequence.
+
+1. “Find something spicy and vegetarian under ₹300 with no peanuts.”
+2. “Show me the restaurant and delivery time before adding anything.”
+3. “Add one of the first option.” Then “Make it two.”
+4. “Review my order.” Check the preview and reply “yes” only if you want to place the simulated order.
+5. “Build a vegetarian meal combo for two under ₹500.” Check the total and allergens.
+6. “Show my usual order” after a delivered personal order, and try an excluded allergen to verify the guardrail.
+
+Use Track to view simulated status updates. Create a group in Group Orders and join its invitation in a second browser session to test shared contributions.
+
+### Request flow
+
+~~~mermaid
+sequenceDiagram
+    actor User
+    participant Web as React dashboard
+    participant API as FastAPI /api
+    participant AI as Genie / Gemini
+    participant MCP as MCP /mcp
+    participant DB as Neon
+    User->>Web: Ask for a meal
+    Web->>API: Authenticated chat stream
+    API->>AI: Request and safe context
+    AI->>MCP: Typed tool calls
+    MCP->>DB: Apply shared commerce rules
+    MCP-->>AI: Tool results
+    AI-->>Web: SSE text, trace and preview
+    User->>Web: Explicit confirmation
+    Web->>API: Confirm
+    API->>MCP: Place with confirmation ID
+    MCP->>DB: Validate and place
+    Web->>API: Subscribe to order status
+    API-->>Web: SSE status updates
+~~~
+
+### System architecture
+
+~~~mermaid
+flowchart TD
+    Web[React on Vercel] -->|REST and SSE| API[FastAPI on Render]
+    Client[External MCP client] -->|Bearer /mcp| MCP[MCP server]
+    API --> Genie[Genie agent]
+    Genie --> Gemini[Google Gemini]
+    Genie -->|Authenticated tool calls| MCP
+    API --> Services[Shared commerce and auth services]
+    MCP --> Services
+    Services --> DB[(Neon PostgreSQL)]
+~~~
+
+### Performance measurements
+
+Open DevTools Network and compare the first request after idle with subsequent requests. API header timings appear in the console as `[Twiggy timing]` and in Performance measures. Render logs include Gemini first-chunk and generation durations when the Uvicorn info logger is enabled. These timings exclude payloads and credentials. Food photos below the viewport load lazily. Cart, profile and order history update independently as requests finish.

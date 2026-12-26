@@ -1,3 +1,5 @@
+import logging
+from time import perf_counter
 import asyncio
 import json
 import re
@@ -261,8 +263,14 @@ async def answer(data, token, state, owner):
                             await run_in_threadpool(reserve_generation, owner, settings)
                         parts = []
                         usage = None
+                        started = perf_counter()
+                        first_chunk = True
                         stream = await gemini.models.generate_content_stream(model=settings.llm_model,contents=contents,config=cfg)
                         async for chunk in stream:
+                            if first_chunk:
+                                logging.getLogger("uvicorn.error").info(
+                                    "gemini_first_chunk_ms=%.0f", (perf_counter()-started)*1000)
+                                first_chunk = False
                             if chunk.usage_metadata:
                                 usage = chunk.usage_metadata
                             if not chunk.candidates or not chunk.candidates[0].content:
@@ -272,6 +280,8 @@ async def answer(data, token, state, owner):
                                 if part.text and not part.thought:
                                     reply += part.text
                                     yield event("message_delta",text=part.text)
+                        logging.getLogger("uvicorn.error").info(
+                            "gemini_generation_ms=%.0f", (perf_counter()-started)*1000)
                         if usage:
                             yield event("usage",input_tokens=usage.prompt_token_count,output_tokens=usage.candidates_token_count)
                         calls = [p.function_call for p in parts if p.function_call]

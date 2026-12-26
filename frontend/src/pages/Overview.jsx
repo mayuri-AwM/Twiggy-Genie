@@ -75,7 +75,7 @@ export default function Overview({ cart, select, add, busy }) {
       {data?.suggestions.length === 0 && <p>No dishes fit the remaining budget and preferences.</p>}
       <div className="meal-picks">
         {data?.suggestions.map(d => <div className="meal-pick" key={d.id}>
-          <img alt="" src={dishPhotoUrl(photos[normalizeDishName(d.name)]?.url) || "/images/food-illustration.svg"}
+          <img alt="" loading="lazy" decoding="async" src={dishPhotoUrl(photos[normalizeDishName(d.name)]?.url) || "/images/food-illustration.svg"}
             onError={e => { e.currentTarget.hidden = true; }} />
           <small>{d.reason}</small><strong>{d.name}</strong><small>{d.restaurant} · {d.eta_minutes} min</small>
           <small>{d.allergens.length ? "Contains " + d.allergens.join(", ") : "No listed allergens"}</small>

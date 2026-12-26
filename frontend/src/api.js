@@ -1,7 +1,16 @@
 // Clear credentials left behind by the previous browser client.
 sessionStorage.removeItem("session");
 
+// Timings are available in DevTools Performance and the console. Do not log payloads.
+function recordTiming(label, start) {
+  const duration = performance.now() - start;
+  performance.measure(label, { start, duration });
+  console.debug(`[Twiggy timing] ${label}: ${Math.round(duration)} ms`);
+}
+
 export async function request(path, method = "GET", data, signal) {
+  const start = performance.now();
+  const route = path.split("?")[0].replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ":id");
   const res = await fetch("/api" + path, {
     credentials: "same-origin",
     method,
@@ -12,6 +21,7 @@ export async function request(path, method = "GET", data, signal) {
     },
     body: data ? JSON.stringify(data) : undefined,
   });
+  recordTiming(`API ${method} ${route}`, start);
   if (!res.ok) {
     const e = await res.json().catch(() => ({}));
     if (res.status === 401 && path !== "/auth/login") {

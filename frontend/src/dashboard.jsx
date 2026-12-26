@@ -233,14 +233,14 @@ export default function Dashboard() {
     toastTimer.current = setTimeout(() => setToast(""), 3000);
   }
   async function refresh() {
-    const [c, p, o] = await Promise.all([
-      api("/cart"),
-      api("/profile"),
-      api("/orders"),
+    // Each section renders as soon as its own request completes.
+    const results = await Promise.allSettled([
+      api("/cart").then(setCart),
+      api("/profile").then(setProfile),
+      api("/orders").then(o => setOrders(o.orders)),
     ]);
-    setCart(c);
-    setProfile(p);
-    setOrders(o.orders);
+    const failed = results.find(result => result.status === "rejected");
+    if (failed) throw failed.reason;
   }
   useEffect(() => {
     refresh().catch((e) => setError(e.message));
