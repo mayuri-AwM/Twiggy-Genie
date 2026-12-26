@@ -72,16 +72,14 @@ def recommend(conn, owner, conditions, hour=None):
         WHERE o.user_id=:u AND o.cancelled_at IS NULL AND o.created_at<=now()-interval '60 seconds'
         AND NOT EXISTS (SELECT 1 FROM group_orders g WHERE g.order_id=o.id)
     """), {"u":owner}))
-    cart = conn.execute(text("""SELECT d.restaurant_id,sum(d.price*i.quantity) AS total FROM carts c
+    cart = conn.execute(text("""SELECT coalesce(sum(d.price*i.quantity),0) AS total FROM carts c
         JOIN cart_items i ON i.cart_id=c.id JOIN dishes d ON d.id=i.dish_id
-        WHERE c.user_id=:u GROUP BY d.restaurant_id"""), {"u":owner}).mappings().first()
+        WHERE c.user_id=:u"""), {"u":owner}).mappings().one()
     cap = profile.get("order_budget", profile["default_budget"])
     remaining = None if cap is None else int(cap) - (cart["total"] if cart else 0)
     picks = []
     groups = catalogue(conn,profile,Filters(limit=100),dish_limit=25)["restaurants"]
     for r in groups:
-        if cart and cart["restaurant_id"] != r["id"]:
-            continue
         for d in r["matching_dishes"]:
             if remaining is not None and d["price"] > remaining:
                 continue

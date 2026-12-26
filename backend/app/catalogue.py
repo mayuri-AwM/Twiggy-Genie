@@ -48,21 +48,30 @@ def dietary_error(profile, dish):
     allergens = set(profile["allergens"])
     if allergens - KNOWN_ALLERGENS:
         return "ALLERGEN_DATA_UNAVAILABLE"
-    # Catch obvious omissions in catalogue allergen labels.
-    aliases = {
-        "peanut": r"\b(peanuts?|groundnuts?)\b",
-        "tree_nut": r"\b(cashews?|almonds?|walnuts?|pistachios?|tree nuts?)\b",
-        "egg": r"\beggs?\b",
-        "dairy": r"\b(paneer|milk|cheese|butter|cream|yogurt|curd|ghee|dairy)\b",
-        "gluten": r"\b(wheat|gluten|maida|naan|roti)\b",
-        "soy": r"\b(soy|soya|soybean|tofu)\b",
-        "shellfish": r"\b(prawns?|shrimp|crab|lobster|shellfish)\b",
-    }
-    if (allergens.intersection(dish["allergens"])
-        or ("egg" in allergens and dish["veg_type"] == "egg")
-        or any(re.search(aliases[a], dish["name"], re.I) for a in allergens)):
+    if any(allergen_evidence(allergens, dish).values()):
         return "ALLERGEN_BLOCKED"
     return None
+
+
+ALLERGEN_NAMES = {
+    "peanut": r"\b(peanuts?|groundnuts?)\b",
+    "tree_nut": r"\b(cashews?|almonds?|walnuts?|pistachios?|tree nuts?)\b",
+    "egg": r"\beggs?\b",
+    "dairy": r"\b(paneer|milk|cheese|butter|cream|yogurt|curd|ghee|dairy)\b",
+    "gluten": r"\b(wheat|gluten|maida|naan|roti)\b",
+    "soy": r"\b(soy|soya|soybean|tofu)\b",
+    "shellfish": r"\b(prawns?|shrimp|crab|lobster|shellfish)\b",
+}
+
+
+def allergen_evidence(allergens, dish):
+    """Separate catalogue declarations from conservative name-based checks."""
+    listed = set(allergens).intersection(dish["allergens"])
+    inferred = {a for a in allergens if a in ALLERGEN_NAMES
+                and re.search(ALLERGEN_NAMES[a], dish["name"], re.I)}
+    if "egg" in allergens and dish["veg_type"] == "egg":
+        inferred.add("egg")
+    return {"listed": sorted(listed), "name_or_type": sorted(inferred - listed)}
 
 
 def dish_display_name(name):
@@ -71,6 +80,9 @@ def dish_display_name(name):
 
 def ordering_profile(profile, cart):
     effective = dict(profile)
+    if cart.get("delivery_city"):
+        effective.update(city=cart["delivery_city"], address=cart["delivery_address"],
+                         lat=cart["delivery_lat"], lng=cart["delivery_lng"])
     effective["preferences_set"] = cart["preferences_set"]
     if cart["preferences_set"]:
         effective["diet"] = cart["order_diet"]

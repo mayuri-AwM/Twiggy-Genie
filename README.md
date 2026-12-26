@@ -5,7 +5,7 @@ An AI-powered food-ordering web application and authenticated remote MCP server 
 ## Key Capabilities
 
 - **Authentication & Evaluator Tokens (`M1`)**: Argon2id signup/login with 1-hour HS256 bearer tokens, delivery profiles (city, address, coordinates, diet, normalized allergens, default budget), persistent DB rate limits, and isolated `POST /api/eval/token` provisioning.
-- **Guarded Commerce (`M2`, `M5`)**: Tokenized multi-word search across open restaurants in the delivery city, saved diet and budget preferences (`ORDER_PREFERENCES_REQUIRED`), variant-grouped dish cards with restaurant selector, server-calculated totals and Haversine ETAs (20 km/h + max prep time), single-restaurant cart locking, atomic swaps, closed-restaurant/diet/allergen rejections, 5-minute single-use `confirmation_id` previews, > ₹2,000 step-up confirmation (`CONFIRM_AGAIN`), and timestamp-derived order tracking + cancellation.
+- **Guarded Commerce (`M2`, `M5`)**: Tokenized multi-word search across open restaurants in the delivery city, saved diet and budget preferences (`ORDER_PREFERENCES_REQUIRED`), variant-grouped dish cards with restaurant selector, server-calculated totals and Haversine ETAs (20 km/h + max prep time), multi-restaurant personal carts with separate orders per restaurant, atomic swaps, closed-restaurant/diet/allergen rejections, 5-minute single-use `confirmation_id` previews, > ₹2,000 step-up confirmation (`CONFIRM_AGAIN`), and timestamp-derived order tracking + cancellation.
 - **Remote MCP Server (`M3`)**: Mounted at `/mcp` using the official MCP Python SDK (`stateless_http=True`, `json_response=True`) with per-request `Authorization: Bearer <token>` isolation and 17 typed Pydantic tools (the 8 mandatory ordering tools plus `set_order_preferences`, `update_cart`, `swap_dish`, `remove_from_cart`, `build_meal_combo`, `add_combo`, `get_contextual_suggestions`, `create_group_order` and `view_group_cart`).
 - **Genie AI Agent (`M4`, `G1`–`G3`)**: Streams responses over `POST /api/chat/stream` (`text/event-stream`), discovers tools through the live `/mcp` HTTP client, excludes `place_order` from the LLM tool list until explicit user confirmation (`yes`), reads the last 16 messages + top 3 delivered order favorites, and streams order lifecycle updates via `GET /api/orders/{order_id}/stream`.
 - **Voice, Combos & Dish Images**: Continuous browser Web Speech API dictation (`en-IN`) with an interactive listening panel, optional speech synthesis replies, atomic two-dish `build_meal_combo` / `add_combo` builder, and Unsplash dish thumbnails cached in PostgreSQL (`dish_images`).
@@ -326,3 +326,22 @@ The M6 runner sends the original intents to the Genie stream, checks cart and or
 The recorded local live-Gemini run executed 25 of 40 cases with gemini-3.5-flash-lite. It used the configured database and a temporary trusted evaluator key. The conservative results are 0 automatically passed, 24 requiring response review and 1 execution failure. No cart violations were observed. Empty carts do not establish that suggestions were safe or tasks succeeded. The original run did not retain reply text. The runner now retains it for future manual review. Billing cost is unknown. See [summary](evals/results/summary.json), [case results](evals/results/results.json) and [CSV](evals/results/results.csv).
 
 A separate live three-turn Genie smoke test passed with menu lookup, add and preview, then placement after explicit confirmation. The batch results are local, and the MCP tool check is against production.
+
+### Google sign-in and delivery locations
+
+Google sign-in uses Authlib OpenID Connect in FastAPI. Existing password accounts and Twiggy sessions remain supported. Google users complete their delivery profile on first sign-in. Accounts are not automatically linked by email.
+
+1. In Google Cloud Console, configure the OAuth consent screen and create an OAuth client of type **Web application**.
+2. Add the exact authorized redirect URI for each environment. For local development use `http://localhost:5173/api/auth/google/callback`. For production use your public Vercel origin followed by `/api/auth/google/callback`.
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the private backend environment or Render. Set `FRONTEND_ORIGIN` to the exact browser origin. No Google credentials are required in Vercel. Keep the client secret out of Git.
+4. Apply database migrations on the intended Neon branch, then restart the backend and frontend. Render's start command runs migrations on deployment. Test both Google and password login.
+
+The OAuth flow uses state, nonce and PKCE through Authlib. Google identity is stored using the verified subject identifier. Migration 012 preserves the previous migration history and any existing Clerk identity columns. Existing Clerk-only accounts require a separately verified account migration to regain access.
+
+Registration and profile editing accept a street address plus a map pin or browser location. No latitude or longitude entry is exposed. To order for someone else, open Cart, choose **Deliver to another address**, enter their address, select the city and pin the location. Set the city before adding dishes if it differs from your saved city. The override is cleared after checkout and does not change your saved home address. Address text is not automatically geocoded. Map tiles are provided by OpenStreetMap and require an internet connection.
+
+### Genie conversational ordering
+
+Genie shows Add buttons for matching catalogue dishes even for informal requests such as “I'm feeling something to eat spicy.” Adding a dish keeps existing cart items. Personal carts may contain multiple restaurants. The preview discloses separate simulated orders, one per restaurant, under one confirmation. Group orders and meal combos remain restricted to one restaurant.
+
+Allergen checks use the catalogue's declared labels and conservative dish-name checks. Genie can explain which check flagged a dish. The dataset does not contain full recipes or cross-contact information. Confirm with the restaurant for a real allergy.

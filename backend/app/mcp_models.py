@@ -40,6 +40,7 @@ class Menu(BaseModel):
 class Line(BaseModel):
     id: str
     restaurant_id: str
+    restaurant_name: str | None = None
     name: str
     price: int
     quantity: int
@@ -68,6 +69,7 @@ class Placement(BaseModel):
     status: str
     total: int
     order_id: UUID | None = None
+    order_ids: list[UUID] | None = None
     confirmation_id: UUID | None = None
     expires_at: datetime | None = None
     items: list[Line] | None = None

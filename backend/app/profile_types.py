@@ -89,3 +89,13 @@ class Profile(Input):
 
 class Token(BaseModel):
     token: str
+
+class DeliveryLocation(Input):
+    city: City
+    address: Address
+    lat: Latitude
+    lng: Longitude
+
+
+class SocialProfile(DeliveryLocation):
+    allergens: Allergens = Field(default_factory=list)

@@ -1,4 +1,8 @@
 from typing import Literal
+import hashlib
+import hmac
+import secrets
+from starlette.middleware.sessions import SessionMiddleware
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from .google_auth import router as google_router
 from .chat import router as chat_router
 from .auth_api import router
 from .commerce_api import router as commerce_router
@@ -47,6 +52,13 @@ class ImageBodyLimit:
 
 settings = Settings()
 app = FastAPI(title="Twiggy Genie", version="0.1.0", lifespan=transport.router.lifespan_context)
+# OAuth state and the short-lived onboarding identity use a separate signed cookie.
+oauth_secret = (hmac.new(settings.jwt_secret.get_secret_value().encode(), b"twiggy-google-oauth", hashlib.sha256).hexdigest()
+                if settings.jwt_secret and len(settings.jwt_secret.get_secret_value().encode()) >= 32
+                else secrets.token_hex(32))
+app.add_middleware(SessionMiddleware, secret_key=oauth_secret, session_cookie="twiggy_oauth",
+                   path="/api/auth/google", max_age=600, same_site="lax",
+                   https_only=settings.frontend_origin.startswith("https://"))
 app.add_middleware(ImageBodyLimit)
 app.add_middleware(
     CORSMiddleware,
@@ -63,6 +75,7 @@ def health() -> dict[str, Literal["ok"]]:
 
 
 app.include_router(router)
+app.include_router(google_router)
 app.include_router(commerce_router)
 app.include_router(images_router)
 app.include_router(chat_router)

@@ -50,8 +50,10 @@ test("friends share a live cart and only the host confirms", async ({ page, brow
     await friend.getByLabel("Email").fill(email);
     await friend.getByLabel("Password").fill(password);
     await friend.getByLabel("Delivery address").fill("Test address");
-    await friend.getByLabel("Latitude").fill("12.97");
-    await friend.getByLabel("Longitude").fill("77.59");
+    await mobile.grantPermissions(["geolocation"]);
+    await mobile.setGeolocation({ latitude: 12.97, longitude: 77.59 });
+    await friend.getByRole("button", { name: "Use my current location" }).click();
+    await expect(friend.getByRole("status")).toContainText("Delivery pin set");
     await friend.getByRole("button", { name: /create account/i }).click();
     await expect(friend).toHaveURL(/login\?registered=1$/);
     await friend.getByLabel("Email").fill(email);

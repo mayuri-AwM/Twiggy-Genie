@@ -214,6 +214,8 @@ class SharedCart:
 
     def checkout(self, confirmation=None):
         cart = Cart(self.conn, self.user)
+        # Group delivery uses the host's saved profile, independently of their personal cart.
+        cart.profile = dict(cart.base_profile)
         if confirmation is None:
             snapshot = self.snapshot()
             if not snapshot["items"]:

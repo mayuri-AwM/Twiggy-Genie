@@ -8,7 +8,8 @@ from sqlalchemy import text
 from app import auth_api
 from app.catalogue import Filters, catalogue, ordering_profile, reject
 from app.commerce import Cart, order, order_view
-from app.profile_types import Diet, Input
+from app.profile_types import DeliveryLocation, Diet, Input
+from app.coverage import validate_location
 
 router = APIRouter(prefix="/api")
 Owner = Annotated[UUID, Depends(auth_api.current_user)]
@@ -72,6 +73,29 @@ def menu(restaurant_id: str, conn: Connection, owner: Owner, filters: Annotated[
 @router.get("/cart")
 def view_cart(conn: Connection, owner: Owner):
     return Cart(conn, owner).snapshot(validate=False)
+
+
+@router.patch("/cart/delivery-location")
+def set_delivery(data: DeliveryLocation, conn: Connection, owner: Owner):
+    validate_location(data.city, data.lat, data.lng)
+    cart = Cart(conn, owner)
+    if data.city != cart.profile["city"] and cart.snapshot(False)["items"]:
+        reject("CLEAR_CART_BEFORE_CHANGING_CITY")
+    cart.execute("""UPDATE carts SET delivery_city=:city,delivery_address=:address,
+                    delivery_lat=:lat,delivery_lng=:lng WHERE id=:cart""", **data.model_dump())
+    cart.bump(cart.cart["explicit_budget"])
+    return Cart(conn, owner).snapshot(False)
+
+
+@router.delete("/cart/delivery-location")
+def clear_delivery(conn: Connection, owner: Owner):
+    cart = Cart(conn, owner)
+    if cart.profile["city"] != cart.base_profile["city"] and cart.snapshot(False)["items"]:
+        reject("CLEAR_CART_BEFORE_CHANGING_CITY")
+    cart.execute("""UPDATE carts SET delivery_city=NULL,delivery_address=NULL,
+                    delivery_lat=NULL,delivery_lng=NULL WHERE id=:cart""")
+    cart.bump(cart.cart["explicit_budget"])
+    return Cart(conn, owner).snapshot(False)
 
 
 @router.post("/cart/items")

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import Sidebar, { routes } from "./components/Sidebar";
 import Overview, { greeting } from "./pages/Overview";
 import GroupOrders from "./pages/GroupOrders";
-import { ProfileFields, fields } from "./shared";
+import { ProfileFields, fields, deliveryFields } from "./shared";
+import LocationFields from "./components/LocationFields";
 import { api, request, events, fetchDishImages, normalizeDishName, dishPhotoUrl } from "./api";
 
 function ChatOrderTracker({ orderId }) {
@@ -214,6 +215,7 @@ export default function Dashboard() {
     [placedOrder, setPlacedOrder] = useState(null),
     [timeline, setTimeline] = useState([]),
     [editingPreferences, setEditingPreferences] = useState(false),
+    [editingDelivery, setEditingDelivery] = useState(false),
     [menuRestaurant, setMenuRestaurant] = useState(""),
     [exploreCuisine, setExploreCuisine] = useState(""),
     [exploreMeta, setExploreMeta] = useState(null),
@@ -623,9 +625,8 @@ export default function Dashboard() {
                           <small className="trace">
                             {l.tool.replaceAll("_", " ")} {l.result ? "✓" : "…"}
                           </small>
-                          {((l.tool === "place_order" || l.tool === "track_order") && l.result?.order_id) && (
-                            <ChatOrderTracker orderId={l.result.order_id} />
-                          )}
+                          {((l.tool === "place_order" || l.tool === "track_order") && l.result?.order_id) &&
+                            (l.result.order_ids || [l.result.order_id]).map(id => <ChatOrderTracker key={id} orderId={id} />)}
                           {l.result?.restaurants && (
                             <Dishes restaurants={l.result.restaurants} add={add} busy={busy} />
                           )}
@@ -951,6 +952,29 @@ export default function Dashboard() {
                     )}
                   </section>
                 )}
+                {profile && cart && <section className="section-card delivery-card">
+                  <h3>Delivery location</h3>
+                  <p>{cart.delivery_location?.address || profile.address} · {cart.delivery_location?.city || profile.city}</p>
+                  <p>{cart.custom_delivery ? "Using a different delivery address for this order." : "Using your saved address."}</p>
+                  <button type="button" onClick={() => setEditingDelivery(!editingDelivery)}>
+                    {editingDelivery ? "Close" : "Deliver to another address"}
+                  </button>
+                  {cart.custom_delivery && <button type="button" disabled={busy} onClick={() => act(async () => {
+                    setCart(await api("/cart/delivery-location", "DELETE")); setPreview(null); setEditingDelivery(false);
+                    setMatches(null);
+                  })}>Use saved address</button>}
+                  {editingDelivery && <form className="grid" onSubmit={e => {
+                    e.preventDefault(); const form = e.currentTarget;
+                    act(async () => {
+                      const location = deliveryFields(form);
+                      setCart(await api("/cart/delivery-location", "PATCH", location));
+                      setPreview(null); setMatches(null); setEditingDelivery(false);
+                    });
+                  }}>
+                    <LocationFields profile={cart.delivery_location || profile} />
+                    <button className="primary" disabled={busy}>Save delivery location</button>
+                  </form>}
+                </section>}
                 <div className="panel cart cart-page-card">
                   <div className="eyebrow">YOUR ORDER</div>
                   <h3>Live cart</h3>
@@ -971,6 +995,7 @@ export default function Dashboard() {
                       {cart.items.map((i) => (
                         <article key={i.id}>
                           <strong>{displayName(i.name)}</strong>
+                          <small>{i.restaurant_name || i.restaurant_id}</small>
                           <span>₹{i.price * i.quantity}</span>
                           <div>
                             <button
@@ -1028,6 +1053,9 @@ export default function Dashboard() {
                           <p>
                             ₹{preview.total} · {preview.eta_minutes} min
                           </p>
+                          {new Set(preview.items.map(i => i.restaurant_id)).size > 1 && (
+                            <p className="notice">These dishes will be placed as separate orders, one per restaurant.</p>
+                          )}
                           {preview.status === "CONFIRM_AGAIN" && (
                             <p className="notice">
                               High-value order (over ₹2,000). Confirm once more to
@@ -1050,7 +1078,8 @@ export default function Dashboard() {
                                   return;
                                 }
                                 setPreview(null);
-                                setNotice("");
+                                setNotice(r.order_ids?.length > 1
+                                  ? "Separate orders placed at each restaurant. View all in Orders." : "");
                                 setOrderStatus(r.status || "PLACED");
                                 setTrackedOrder(null);
                                 setTimeline([]);
@@ -1093,8 +1122,9 @@ export default function Dashboard() {
                 className="section-card"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const d = fields(e.currentTarget);
+                  const form = e.currentTarget;
                   act(async () => {
+                    const d = fields(form);
                     setProfile(await api("/profile", "PATCH", d));
                     setPreview(null);
                     await refresh();

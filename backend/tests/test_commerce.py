@@ -35,7 +35,9 @@ def test_search_and_guarded_edits(isolated):
     menu = send("GET", "restaurants/R001/menu", owner)["dishes"]
     assert "D0001" in {d["id"] for d in menu}
     send("POST", "cart/items", owner, {"dish_id": "D0001", "max_total": 700})
-    assert send("POST", "cart/items", owner, {"dish_id": "D0151"}, 409)["detail"]["code"] == "MULTIPLE_RESTAURANTS"
+    mixed = send("POST", "cart/items", owner, {"dish_id": "D0151"})
+    assert len({item["restaurant_id"] for item in mixed["items"]}) == 2
+    send("DELETE", "cart/items/D0151", owner)
     for dish, code in [("D0002", "DIET_VIOLATION"), ("D0010", "ALLERGEN_BLOCKED")]:
         err = send("POST", "cart/items/D0001/swap", owner, {"replacement_dish_id": dish}, 409)
         assert err["detail"]["code"] == code
@@ -100,3 +102,16 @@ def test_simulator_eta_and_diets():
     assert travel_minutes({"lat": 0, "lng": 0}, {"lat": 0, "lng": 1}) == 334
     assert compatible("eggetarian", {"veg_type": "egg"})
     assert not compatible("jain", {"veg_type": "veg", "jain_friendly": False})
+
+
+def test_mixed_restaurants_place_separate_orders(isolated):
+    owner = user()
+    send("POST", "cart/items", owner, {"dish_id": "D0001"})
+    cart = send("POST", "cart/items", owner, {"dish_id": "D0151"})
+    preview = send("POST", "orders/preview", owner)
+    result = send("POST", "orders", owner, {"confirmation_id": preview["confirmation_id"]})
+    assert len(result["order_ids"]) == 2
+    orders = [send("GET", "orders/" + identifier, owner) for identifier in result["order_ids"]]
+    assert len({order["restaurant_id"] for order in orders}) == 2
+    assert sum(order["total"] for order in orders) == cart["total"]
+    assert send("GET", "cart", owner)["items"] == []

@@ -10,8 +10,10 @@ test("cookie login survives a reload and sign-out ends the session", async ({ pa
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByLabel("Delivery address").fill("Test address");
-  await page.getByLabel("Latitude").fill("12.97");
-  await page.getByLabel("Longitude").fill("77.59");
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 12.97, longitude: 77.59 });
+  await page.getByRole("button", { name: "Use my current location" }).click();
+  await expect(page.getByRole("status")).toContainText("Delivery pin set");
   await page.getByRole("button", { name: /create account/i }).click();
   await expect(page).toHaveURL(/login\?registered=1$/);
   await page.getByLabel("Email").fill(email);

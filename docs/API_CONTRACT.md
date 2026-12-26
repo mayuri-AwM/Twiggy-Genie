@@ -38,7 +38,7 @@ All commerce routes require authentication. Amounts are INR. Item prices come fr
 | PATCH /api/cart/budget | Set max_total, or null to clear it. Also updates a previously saved order budget. |
 | POST /api/combos | first_dish_id, second_dish_id, quantity_each, max_total; add both dishes atomically. |
 | POST /api/orders/preview | Optional max_total. Returns itemized cart, total, ETA, confirmation_id, expiry and stage. |
-| POST /api/orders | Required confirmation_id. Returns order ID or CONFIRM_AGAIN with a new ID when total exceeds INR 2,000. A fresh explicit yes is required for each confirmation. |
+| POST /api/orders | Required confirmation_id. Returns order_id and order_ids (one order per restaurant) or CONFIRM_AGAIN with a new ID when total exceeds INR 2,000. A fresh explicit yes is required for each confirmation. |
 | GET /api/orders | Most recent orders owned by caller, optional limit. |
 | GET /api/orders/{order_id} | Current status, timeline, estimated arrival and purchased item snapshots. |
 | POST /api/orders/{order_id}/cancel | Cancel before OUT_FOR_DELIVERY. Repeated cancellation returns the cancelled order. |
@@ -107,7 +107,7 @@ The dashboard asks for diet and budget before browsing or chatting. These choice
 
 ## Dashboard extensions
 
-All routes below require the existing web session or bearer token. `GET /api/suggestions` returns city, time_period (IST), weather and up to five distinct dishes with restaurant, ETA, price, reason and usual. The personal cart restricts restaurant and remaining budget. `GET /api/context/weather` returns condition and temperature in Celsius or null. Only city center coordinates go to [Open-Meteo](https://open-meteo.com/en/docs). Weather is optional and cached for 15 minutes. Failures retry after 90 seconds.
+All routes below require the existing web session or bearer token. `GET /api/suggestions` returns city, time_period (IST), weather and up to five distinct dishes with restaurant, ETA, price, reason and usual. Suggestions respect the remaining personal cart budget across restaurants. `GET /api/context/weather` returns condition and temperature in Celsius or null. Only city center coordinates go to [Open-Meteo](https://open-meteo.com/en/docs). Weather is optional and cached for 15 minutes. Failures retry after 90 seconds.
 
 | Method and path | Input and behavior |
 |---|---|
@@ -127,3 +127,13 @@ All routes below require the existing web session or bearer token. `GET /api/sug
 | POST /api/groups/{id}/close | Host closes an unplaced cart and revokes its invitation |
 
 Use the latest version after a 409 conflict. Each member orders their own dishes subject to their saved diet, allergens and budget. Each dish must also respect the host’s diet and allergens. The host controls the group budget and delivery address. Groups use one restaurant, up to 20 signed-in members and a two-hour invitation. The host owns the resulting simulated order. The group view shares status without addresses, emails or private profile data. Personal carts keep their items.
+
+### Personal carts across restaurants
+
+Personal cart items may come from multiple open restaurants in the delivery city. A preview shows the combined total and maximum ETA. Confirmation creates a separate simulated order for each restaurant in one transaction. The response retains `order_id` for the first order and includes `order_ids` for all orders. Group orders and meal combos remain single-restaurant.
+
+Allergen labels come from the catalogue. A conservative check also flags explicit allergen words in dish names or egg dish types. These checks cannot verify recipes or cross-contact.
+
+### Google OpenID Connect
+
+`GET /api/auth/google/start` redirects the browser to Google. Register the public frontend origin plus `/api/auth/google/callback` as the OAuth redirect URI. The callback validates the OpenID response and redirects to `/login?google=complete`. The browser then posts to `/api/auth/google/session` with `X-Twiggy-Client: web`. A new user receives 409 `ONBOARDING_REQUIRED` and submits city, address, lat, lng and allergens. Success sets the existing Twiggy HttpOnly session cookie. No Google tokens are exposed to the frontend.

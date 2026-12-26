@@ -1,0 +1,11 @@
+ALTER TABLE users ADD COLUMN clerk_id text UNIQUE;
+ALTER TABLE users DROP CONSTRAINT users_check;
+ALTER TABLE users ADD CONSTRAINT users_identity_check CHECK (is_eval_user OR clerk_id IS NOT NULL OR (email IS NOT NULL AND password_hash IS NOT NULL));
+ALTER TABLE carts ADD COLUMN delivery_city text;
+ALTER TABLE carts ADD COLUMN delivery_address text;
+ALTER TABLE carts ADD COLUMN delivery_lat double precision CHECK (delivery_lat BETWEEN -90 AND 90);
+ALTER TABLE carts ADD COLUMN delivery_lng double precision CHECK (delivery_lng BETWEEN -180 AND 180);
+ALTER TABLE orders ADD COLUMN delivery_city text;
+ALTER TABLE orders ADD COLUMN delivery_address text;
+ALTER TABLE orders ADD COLUMN delivery_lat double precision;
+ALTER TABLE orders ADD COLUMN delivery_lng double precision;

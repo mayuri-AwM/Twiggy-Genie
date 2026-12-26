@@ -371,3 +371,10 @@
   .group-mode .group-join input { min-width: 0; }
   .group-join, .group-join label { grid-template-columns: minmax(0,1fr); }
 }
+
+.location-fields { display: grid; gap: .8rem; grid-column: 1 / -1; min-width: 0; }
+.location-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.pin-map { height: 270px; width: 100%; border-radius: 16px; z-index: 0; }
+.google-auth { display: grid; gap: .7rem; margin-top: 1rem; }
+.google-auth form { display: grid; gap: .8rem; }
+.delivery-card { display: grid; gap: .7rem; }

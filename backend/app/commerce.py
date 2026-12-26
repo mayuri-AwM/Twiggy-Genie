@@ -46,9 +46,7 @@ class Cart:
                 errors.append("OUTSIDE_DELIVERY_CITY")
             eta = max(eta, row["prep_minutes"] + travel_minutes(self.profile, row))
             total += row["quantity"] * row["price"]
-            items.append({k: row[k] for k in ("id", "restaurant_id", "name", "quantity", "price", "allergens")})
-        if len(restaurants) > 1:
-            errors.append("MULTIPLE_RESTAURANTS")
+            items.append({k: row[k] for k in ("id", "restaurant_id", "restaurant_name", "name", "quantity", "price", "allergens")})
         cap = self.cart["explicit_budget"]
         default = self.profile["default_budget"]
         if any(bound is not None and total > bound for bound in (cap, default)):
@@ -57,7 +55,9 @@ class Cart:
             reject(errors[0])
         return {"items": items, "total": total, "eta_minutes": eta, "warnings": sorted(set(errors)),
                 "cart_id": str(self.cart["id"]), "version": self.cart["version"], "max_total": cap,
-                "preferences_set": self.cart["preferences_set"], "order_diet": self.cart["order_diet"]}
+                "preferences_set": self.cart["preferences_set"], "order_diet": self.cart["order_diet"],
+                "delivery_location": {k: self.profile.get(k) for k in ("city", "address", "lat", "lng")},
+                "custom_delivery": bool(self.cart.get("delivery_city"))}
 
     def bump(self, cap):
         self.cart = self.execute("""
@@ -142,24 +142,50 @@ class Cart:
         self.execute("UPDATE order_previews SET consumed_at=now() WHERE id=:id", id=identifier)
         if current["total"] > 2000 and preview["confirmation_stage"] == 1:
             return {"status": "CONFIRM_AGAIN", **self.issue(current, 2)}
-        order_id = uuid4()
-        self.execute("""
-            INSERT INTO orders(id,user_id,restaurant_id,preview_id,total,status,created_at,ready_at,delivery_eta)
-            VALUES (:id,:owner,:restaurant,:preview,:total,'PLACED',statement_timestamp(),statement_timestamp()+interval '30 seconds',
-                    statement_timestamp()+:eta * interval '1 minute')
-        """, id=order_id, restaurant=current["items"][0]["restaurant_id"], preview=identifier,
-            total=current["total"], eta=current["eta_minutes"])
+        # A personal cart may contain several restaurants. Each restaurant gets
+        # its own order and preview, all committed under the same confirmation.
+        groups = {}
         for line in current["items"]:
+            groups.setdefault(line["restaurant_id"], []).append(line)
+        order_ids = []
+        for index, (restaurant_id, lines) in enumerate(groups.items()):
+            subtotal = sum(line["price"] * line["quantity"] for line in lines)
+            if len(groups) == 1:
+                eta = current["eta_minutes"]
+            else:
+                rows = self.execute(DISH_ROWS + """
+                    JOIN cart_items ci ON ci.dish_id=d.id
+                    WHERE ci.cart_id=:cart AND d.restaurant_id=:restaurant
+                """, restaurant=restaurant_id).mappings()
+                eta = max(row["prep_minutes"] + travel_minutes(self.profile, row) for row in rows)
+            order_preview = identifier
+            if index:
+                part = {**current, "items": lines, "total": subtotal, "eta_minutes": eta}
+                order_preview = self.issue(part, 2)["confirmation_id"]
+                self.execute("UPDATE order_previews SET consumed_at=now() WHERE id=:id", id=order_preview)
+            order_id = uuid4()
             self.execute("""
-                INSERT INTO order_items(order_id,dish_id,dish_name,quantity,unit_price,allergens)
-                VALUES (:id,:dish,:name,:qty,:price,CAST(:allergens AS jsonb))
-            """, id=order_id, dish=line["id"], name=line["name"], qty=line["quantity"],
-                price=line["price"], allergens=json.dumps(line["allergens"]))
+                INSERT INTO orders(id,user_id,restaurant_id,preview_id,total,status,created_at,ready_at,delivery_eta,
+                                   delivery_city,delivery_address,delivery_lat,delivery_lng)
+                VALUES (:id,:owner,:restaurant,:preview,:total,'PLACED',statement_timestamp(),statement_timestamp()+interval '30 seconds',
+                        statement_timestamp()+:eta * interval '1 minute',:city,:address,:lat,:lng)
+            """, id=order_id, restaurant=restaurant_id, preview=order_preview,
+                total=subtotal, eta=eta, city=self.profile.get("city"),
+                address=self.profile.get("address"), lat=self.profile.get("lat"), lng=self.profile.get("lng"))
+            for line in lines:
+                self.execute("""
+                    INSERT INTO order_items(order_id,dish_id,dish_name,quantity,unit_price,allergens)
+                    VALUES (:id,:dish,:name,:qty,:price,CAST(:allergens AS jsonb))
+                """, id=order_id, dish=line["id"], name=line["name"], qty=line["quantity"],
+                    price=line["price"], allergens=json.dumps(line["allergens"]))
+            order_ids.append(order_id)
         if personal:
             self.execute("DELETE FROM cart_items WHERE cart_id=:cart")
+            self.execute("""UPDATE carts SET delivery_city=NULL, delivery_address=NULL,
+                            delivery_lat=NULL, delivery_lng=NULL WHERE id=:cart""")
             # Keep the saved choices and discard any tighter one-off cart limit.
             self.bump(self.cart["saved_budget"] if self.cart["preferences_set"] else None)
-        return {"order_id": order_id, "status": "PLACED", "total": current["total"]}
+        return {"order_id": order_ids[0], "order_ids": order_ids, "status": "PLACED", "total": current["total"]}
 
 
 STAGES = ("PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED")
@@ -176,7 +202,8 @@ def order_view(row):
     if cancelled:
         timeline.append({"status": "CANCELLED", "at": cancelled})
     return {"order_id": row["id"], "restaurant_id": row["restaurant_id"], "total": row["total"],
-            "delivery_eta": row["delivery_eta"], "status": timeline[-1]["status"], "timeline": timeline}
+            "delivery_eta": row["delivery_eta"], "status": timeline[-1]["status"], "timeline": timeline,
+            "delivery_address": row.get("delivery_address"), "delivery_city": row.get("delivery_city")}
 
 
 def order(conn, owner, identifier, cancel=False):

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { api } from "./api";
 import { Brand, ProfileFields, fields } from "./shared";
 import Dashboard from "./dashboard";
+import GoogleOption from "./components/GoogleOption";
 import "./styles.css";
 import "./styles/dashboard.css";
 
@@ -245,15 +246,16 @@ function Auth({ signup }) {
           <aside className="auth-media">
             <FoodPhoto />
           </aside>
+          <div className="auth-form">
           <form
-            className="auth-form"
             onSubmit={async (e) => {
               e.preventDefault();
-              const data = fields(e.currentTarget);
+              const form = e.currentTarget;
               B(true);
               E("");
               const timer = setTimeout(() => setSlow(true), 5000);
               try {
+                const data = fields(form);
                 const result = await api(
                   signup ? "/auth/signup" : "/auth/login",
                   "POST",
@@ -323,6 +325,8 @@ function Auth({ signup }) {
               </a>
             </div>
           </form>
+          <GoogleOption />
+          </div>
         </div>
       </main>
     </>

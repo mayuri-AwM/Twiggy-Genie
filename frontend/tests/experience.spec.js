@@ -20,7 +20,7 @@ test("landing and auth visits rotate food photos and fall back offline", async (
 
 test("city picker uses the themed menu and supports the keyboard", async ({ page }) => {
   await page.goto("/register");
-  const city = page.getByRole("combobox", { name: "City" });
+  const city = page.getByRole("combobox", { name: "Delivery city" });
   await expect(city).toHaveCSS("border-radius", "14px");
   await city.click();
   await expect(city).toHaveCSS("appearance", "base-select");
