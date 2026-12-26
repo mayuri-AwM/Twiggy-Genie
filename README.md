@@ -6,7 +6,7 @@ An AI-powered food-ordering web application and authenticated remote MCP server 
 
 - **Authentication & Evaluator Tokens (`M1`)**: Argon2id signup/login with 1-hour HS256 bearer tokens, delivery profiles (city, address, coordinates, diet, normalized allergens, default budget), persistent DB rate limits, and isolated `POST /api/eval/token` provisioning.
 - **Guarded Commerce (`M2`, `M5`)**: Tokenized multi-word search across open restaurants in the delivery city, saved diet and budget preferences (`ORDER_PREFERENCES_REQUIRED`), variant-grouped dish cards with restaurant selector, server-calculated totals and Haversine ETAs (20 km/h + max prep time), single-restaurant cart locking, atomic swaps, closed-restaurant/diet/allergen rejections, 5-minute single-use `confirmation_id` previews, > ₹2,000 step-up confirmation (`CONFIRM_AGAIN`), and timestamp-derived order tracking + cancellation.
-- **Remote MCP Server (`M3`)**: Mounted at `/mcp` using the official MCP Python SDK (`stateless_http=True`, `json_response=True`) with per-request `Authorization: Bearer <token>` isolation and 14 typed Pydantic tools (the 8 mandatory ordering tools plus `set_order_preferences`, `update_cart`, `swap_dish`, `remove_from_cart`, `build_meal_combo`, and `add_combo`).
+- **Remote MCP Server (`M3`)**: Mounted at `/mcp` using the official MCP Python SDK (`stateless_http=True`, `json_response=True`) with per-request `Authorization: Bearer <token>` isolation and 17 typed Pydantic tools (the 8 mandatory ordering tools plus `set_order_preferences`, `update_cart`, `swap_dish`, `remove_from_cart`, `build_meal_combo`, `add_combo`, `get_contextual_suggestions`, `create_group_order` and `view_group_cart`).
 - **Genie AI Agent (`M4`, `G1`–`G3`)**: Streams responses over `POST /api/chat/stream` (`text/event-stream`), discovers tools through the live `/mcp` HTTP client, excludes `place_order` from the LLM tool list until explicit user confirmation (`yes`), reads the last 16 messages + top 3 delivered order favorites, and streams order lifecycle updates via `GET /api/orders/{order_id}/stream`.
 - **Voice, Combos & Dish Images**: Continuous browser Web Speech API dictation (`en-IN`) with an interactive listening panel, optional speech synthesis replies, atomic two-dish `build_meal_combo` / `add_combo` builder, and Unsplash dish thumbnails cached in PostgreSQL (`dish_images`).
 
@@ -28,10 +28,12 @@ Twiggy-Genie/
 │   │   ├── commerce_api.py    # REST commerce & order endpoints
 │   │   ├── images_api.py      # Authenticated Unsplash dish image proxy + DB cache
 │   │   ├── mcp_models.py      # Typed MCP tool output models
-│   │   ├── mcp_server.py      # 14 MCP tools + bearer-token ASGI wrapper
+│   │   ├── groups/            # Membership, invitations, shared cart and checkout
+│   │   ├── suggestions/       # Time, city weather and recommendation ranking
+│   │   ├── mcp_server.py      # 17 MCP tools + bearer-token ASGI wrapper
 │   │   ├── mcp_client.py      # Streamable HTTP MCP client helper
 │   │   └── chat.py            # Gemini streaming loop, SSE tracking, combos
-│   ├── migrations/            # 001_initial.sql through 007_require_order_preferences.sql
+│   ├── migrations/            # 001_initial.sql through 010_groups.sql
 │   ├── scripts/
 │   │   ├── database.py        # check, migrate, seed, verify CLI
 │   │   ├── mcp_smoke.py       # Live /mcp end-to-end smoke test
@@ -44,6 +46,8 @@ Twiggy-Genie/
 │   ├── public/images/         # Logo, favicon, hero bowl, food illustration
 │   ├── src/
 │   │   ├── main.jsx           # Landing, footer, Login & Register split cards
+│   │   ├── components/        # Responsive navigation
+│   │   ├── pages/             # Overview and Group Orders
 │   │   ├── dashboard.jsx      # Genie chat, Explore, Orders, Profile, Live cart
 │   │   ├── shared.jsx         # Brand logo and delivery profile form fields
 │   │   ├── api.js             # Fetch wrapper, SSE reader, dish image cache
@@ -74,7 +78,7 @@ Copy each `.env.example` to `.env` in the same directory and fill in your values
 | `LLM_MODEL` | Gemini model ID (for example `gemini-2.5-flash` or `gemini-3.5-flash-lite`) |
 | `FRONTEND_ORIGIN` | Exact frontend origin allowed by CORS and MCP transport security (default `http://localhost:5173`) |
 | `MCP_PUBLIC_URL` | Public or local `/mcp` URL used by the backend MCP client (default `http://localhost:8000/mcp`) |
-| EVAL_API_KEY | Optional private random secret of at least 32 bytes. Leave empty to disable evaluator accounts. Export it in the shell running trusted smoke scripts too. |
+| EVAL_API_KEY | Optional private random secret of at least 32 bytes. Only trusted Gemini chat tests require this value. Judges can request a fresh MCP token with just the JSON profile. |
 | GEMINI_USER_RPM, GEMINI_GLOBAL_RPM, GEMINI_GLOBAL_DAILY | Per-user minute, shared minute and shared 24-hour generation budgets. Defaults are 24, 120 and 1500. |
 | UNSPLASH_ACCESS_KEY | Optional Unsplash API Access Key for cached dish thumbnails (falls back to food illustration if unset) |
 
@@ -117,7 +121,7 @@ Open `http://localhost:5173`. Run `npm.cmd run build` in `frontend/` to generate
 
 ## Security rollout
 
-Test on staging first. Apply migrations 008 and 009 with the migration command above before updating the API. They add session revocation, pending cancellation fields and a saved budget separate from temporary cart limits. The Render blueprint already runs migrations at startup. Keep migrations in place if rolling back code.
+Test on staging first. Apply migrations 008 through 010 with the migration command above before updating the API. They add session revocation, pending cancellation fields a saved budget separate from temporary cart limits, shared carts and evaluator access levels. The Render blueprint already runs migrations at startup. Keep migrations in place if rolling back code.
 
 Deploy the API and frontend together. Signup now returns a generic 202 and requires a separate login. Existing browser users must sign back in. External clients still obtain bearer tokens from login. Set FRONTEND_ORIGIN to the exact HTTPS site origin and verify the /api rewrite in frontend/vercel.json points to the intended backend before publishing any preview. The checked-in rewrite targets twiggy-genie-nmrh.onrender.com. Local Vite uses VITE_API_URL. Confirm that the proxy preserves Origin, Set-Cookie, streaming and trusted client IPs. Test login, reload, logout, chat, tracking and MCP on the staging domains.
 
@@ -127,13 +131,12 @@ Deploy the API and frontend together. Signup now returns a generic 202 and requi
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri "http://localhost:8000/api/eval/token" `
-  -Headers @{ "X-Eval-Key" = $env:EVAL_API_KEY } `
   -ContentType "application/json" `
   -Body '{"diet":"veg","allergens":["peanut"],"city":"Pune","budget":500}'
 ```
 
 2. Launch MCP Inspector (`npx @modelcontextprotocol/inspector`), select **Streamable HTTP**, enter `http://localhost:8000/mcp` (or your deployed `/mcp` URL), and pass `Authorization: Bearer <token>`.
-3. Discover all 14 typed tools (`search_restaurants`, `get_menu`, `set_order_preferences`, `add_to_cart`, `update_cart`, `swap_dish`, `remove_from_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, `build_meal_combo`, `add_combo`).
+3. Discover all 17 typed tools (`search_restaurants`, `get_menu`, `set_order_preferences`, `add_to_cart`, `update_cart`, `swap_dish`, `remove_from_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, `build_meal_combo`, `add_combo`, `get_contextual_suggestions`, `create_group_order`, `view_group_cart`).
 
 ## Testing and Verification
 
@@ -191,3 +194,9 @@ The default browser tests cover navigation, mobile layout, unauthenticated redir
 - [Implementation Checkpoints](docs/IMPLEMENTATION_PLAN.md)
 - [Development Log](docs/DEVELOPMENT_LOG.md)
 - [AI Walkthrough Notes](docs/AI_WALKTHROUGH.md)
+
+## Try the new dashboard
+
+Sign in and save your ordering preferences. Overview combines time and city weather suggestions with the live cart and recent orders. Existing links to `/dashboard` still open Genie Chat.
+
+In Group Orders choose a restaurant, create a group and copy its invitation. The host can copy the same URL repeatedly. Reactivating it after two hours also restores access for previous recipients until the next expiry. Closing the group or placing the order ends access through the link. Open it in a second browser session, sign in, join and add a dish. The host sees the change live and can review and confirm. Both sessions can follow the simulated status. See the [API contract](docs/API_CONTRACT.md#dashboard-extensions) for permissions, limits and endpoint details.

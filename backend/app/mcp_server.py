@@ -19,6 +19,9 @@ from app.commerce_api import Quantity, Cap, DishId, current_profile
 from app.config import Settings
 from app.mcp_models import Basket, Combos, Menu, Order, Placement, Preview, Results
 from app.profile_types import Diet
+from app.groups import models as groups, service as shared
+from app.suggestions.api import suggestions
+from app.suggestions.service import Suggestions
 
 owner_context = ContextVar("mcp_owner")
 server = MCPServer("Twiggy Genie", log_level=None)
@@ -153,6 +156,32 @@ async def add_combo(first_dish_id: DishId, second_dish_id: DishId, quantity_each
         cart.change("add", first_dish_id, quantity_each, cap=max_total)
         return cart.change("add", second_dish_id, quantity_each, cap=max_total)
     return await commerce(Basket, add)
+
+
+@server.tool()
+async def get_contextual_suggestions() -> Suggestions:
+    """Suggest meals for local time, weather, preferences and remaining personal budget."""
+    try:
+        return await run_in_threadpool(suggestions, owner_context.get())
+    except HTTPException as exc:
+        code = exc.detail.get("code", "REJECTED") if isinstance(exc.detail, dict) else "REJECTED"
+        raise ToolError(code) from None
+    except SQLAlchemyError:
+        raise ToolError("DATABASE_UNAVAILABLE") from None
+
+
+@server.tool()
+async def create_group_order(name: groups.Name, restaurant_id: groups.RestaurantId,
+                             budget: Cap | None = None) -> groups.Group:
+    """Create an empty shared cart. The host can issue an invitation from Group Orders."""
+    data = groups.Create(name=name, restaurant_id=restaurant_id, budget=budget)
+    return await commerce(groups.Group, lambda c, u: shared.create(c, u, data))
+
+
+@server.tool()
+async def view_group_cart(group_id: UUID) -> groups.Group:
+    """Read your group's contributions, total and simulated delivery status."""
+    return await commerce(groups.Group, lambda c, u: shared.SharedCart(c, u, group_id).view())
 
 
 settings = Settings()

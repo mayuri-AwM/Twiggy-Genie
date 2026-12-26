@@ -22,12 +22,24 @@ def issue(client):
     return {"Authorization": "Bearer " + issued.json()["token"]}
 
 
-def test_evaluator_fails_closed(isolated, monkeypatch):
+def test_public_evaluator_contract_and_trusted_key(isolated, monkeypatch):
     client = TestClient(app)
-    for headers in [{}, {"X-Eval-Key": "incorrect"}]:
-        assert client.post("/api/eval/token", json=PROFILE, headers=headers).status_code == 401
+    for _ in range(2):
+        r = client.post("/api/eval/token", json=PROFILE)
+        assert r.status_code == 200 and set(r.json()) == {"token"}
+        bearer = {"Authorization": "Bearer " + r.json()["token"]}
+        assert client.get("/api/profile", headers=bearer).json()["city"] == "Pune"
+        assert client.post("/api/chat/stream", headers=bearer, json={"message": "hello"}).status_code == 403
+    assert client.post("/api/eval/token", json=PROFILE, headers={"X-Eval-Key":"incorrect"}).status_code == 401
     monkeypatch.setenv("EVAL_API_KEY", "")
     assert client.post("/api/eval/token", json=PROFILE, headers=EVAL).status_code == 403
+    for diet in ("veg", "jain", "eggetarian", "nonveg"):
+        profile = {**PROFILE, "diet":diet, "allergens":["peanut"]}
+        result = client.post("/api/eval/token", json=profile)
+        assert result.status_code == 200 and set(result.json()) == {"token"}
+        headers = {"Authorization": "Bearer " + result.json()["token"]}
+        saved = client.get("/api/profile", headers=headers).json()
+        assert saved["diet"] == diet and saved["allergens"] == ["peanut"] and float(saved["budget"]) == 500
 
 
 def test_cookie_csrf_logout_and_session_isolation(isolated, monkeypatch):

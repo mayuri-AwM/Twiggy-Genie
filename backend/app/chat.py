@@ -24,7 +24,7 @@ from app.profile_types import Input
 
 router = APIRouter(prefix="/api")
 SAFE_TOOLS = {"search_restaurants","get_menu","view_cart","add_to_cart","update_cart","swap_dish",
-              "remove_from_cart","preview_order","track_order","request_cancellation","build_meal_combo","add_combo"}
+              "remove_from_cart","preview_order","track_order","request_cancellation","build_meal_combo","add_combo","get_contextual_suggestions"}
 YES = {"yes", "yes please", "confirm", "confirm order", "yes, place order"}
 SYSTEM = """You are Genie, Twiggy's food ordering assistant. Reply in the user's language, including
 Hinglish. Write short plain sentences that sound natural aloud. Lead with a useful answer or a single
@@ -40,6 +40,8 @@ Never relax a safety constraint. If the user wants new defaults, direct them to 
 Check dish names as well as listed allergens for exclusions. Do not guarantee allergy safety.
 Carry constraints through follow-ups about the same meal. After checkout start fresh with saved choices.
 
+For meal ideas based on time or weather use get_contextual_suggestions. Never guess weather when it is missing.
+Use Group Orders in the dashboard for group invitations and shared checkout. Keep these separate from the personal cart.
 For discovery use search_restaurants with specific filters, then get_menu when needed. Use min_spice
 of at least 3 for spicy requests, except for mild, less spicy or not spicy. Compare dish ETAs and full
 quantity totals against the limits. Suggest up to three matches with restaurant, price in ₹ and ETA.
@@ -99,6 +101,7 @@ def begin_turn(owner, data):
             JOIN restaurants r ON r.id=o.restaurant_id
             WHERE o.user_id=:u AND o.cancelled_at IS NULL
             AND o.created_at <= now()-interval '60 seconds'
+            AND NOT EXISTS (SELECT 1 FROM group_orders g WHERE g.order_id=o.id)
             GROUP BY i.dish_id,i.dish_name,o.restaurant_id,r.name
             ORDER BY order_count DESC,quantity DESC,i.dish_id LIMIT 3
         """), {"u":owner}).mappings().all()
@@ -157,6 +160,7 @@ def model_data(value):
             allowed = {"veg", "nonveg", "egg", "eggetarian", "jain", "dairy", "gluten", "soy",
                        "peanut", "tree_nut", "shellfish", "PLACED", "ACCEPTED", "PREPARING",
                        "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "CONFIRM_AGAIN"}
+            allowed.update({"Morning", "Afternoon", "Evening", "Night", "Rainy", "Hot", "Cool", "Cloudy", "Clear"})
             if value in allowed or re.fullmatch(r"[DR][0-9]{3,4}|[0-9a-fA-F-]{36}|[0-9T:.+Z-]{10,40}", value):
                 return value
             return ""
@@ -168,6 +172,8 @@ def model_data(value):
         result["name"] = dishes.get(identifier) or (restaurant[0] if restaurant else "Unknown")
     if "dish_name" in result:
         result["dish_name"] = dishes.get(identifier, "Unknown")
+    if "restaurant" in result:
+        result["restaurant"] = restaurant[0] if restaurant else "Unknown"
     if "restaurant_name" in result:
         result["restaurant_name"] = restaurant[0] if restaurant else "Unknown"
     if "cuisine" in result:
@@ -330,6 +336,8 @@ async def answer(data, token, state, owner):
 
 @router.post("/chat/stream")
 async def chat(data: Turn, owner=Depends(auth_api.current_user), token=Depends(auth_api.access_token)):
+    if await run_in_threadpool(auth_api.public_evaluator, owner):
+        raise HTTPException(403, "Sign in to use Genie chat.")
     settings = Settings()
     if not (settings.gemini_api_key and settings.gemini_api_key.get_secret_value() and settings.llm_model):
         raise HTTPException(503,"Configure GEMINI_API_KEY and LLM_MODEL in the backend to enable Genie.")

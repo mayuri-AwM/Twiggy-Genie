@@ -11,6 +11,8 @@ from .auth_api import router
 from .commerce_api import router as commerce_router
 from .images_api import router as images_router
 from .mcp_server import authenticated_transport, transport
+from .groups.api import router as groups_router
+from .suggestions.api import router as suggestions_router
 from .config import Settings
 
 
@@ -64,6 +66,8 @@ app.include_router(router)
 app.include_router(commerce_router)
 app.include_router(images_router)
 app.include_router(chat_router)
+app.include_router(groups_router)
+app.include_router(suggestions_router)
 
 
 @app.exception_handler(RequestValidationError)

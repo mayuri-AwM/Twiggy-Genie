@@ -4,6 +4,7 @@ import { api } from "./api";
 import { Brand, ProfileFields, fields } from "./shared";
 import Dashboard from "./dashboard";
 import "./styles.css";
+import "./styles/dashboard.css";
 
 // Rotate a small set of Unsplash photos without exposing a key or calling search.
 const foodPhotos = [
@@ -119,39 +120,114 @@ function Landing() {
           </div>
         </section>
       </main>
-      <footer className="site-footer">
-        <div className="footer-grid">
-          <div className="footer-brand">
-            <Brand />
-            <p>
-              AI-powered meal discovery and ordering across Bengaluru, Pune,
-              Mumbai, Delhi, Hyderabad, and Chennai.
-            </p>
-          </div>
-          <div className="footer-col">
-            <div className="eyebrow">CONTACT US</div>
-            <p>Twiggy Genie Technologies Pvt. Ltd.</p>
-            <p>42 Indiranagar 100 Feet Road, Bengaluru, Karnataka 560038</p>
-            <p>
-              <a href="tel:+918041230000">+91 80 4123 0000</a> ·{" "}
-              <a href="mailto:support@twiggygenie.example">
-                support@twiggygenie.example
-              </a>
-            </p>
-            <small>Support hours: Daily, 9:00 AM – 11:00 PM IST</small>
-          </div>
-          <div className="footer-col">
-            <div className="eyebrow">QUICK LINKS</div>
-            <nav className="footer-links" aria-label="Footer navigation">
-              <a href="/#how">How it works</a>
-              <a href="/register">Create account</a>
-              <a href="/login">Sign in</a>
-            </nav>
-          </div>
+      <div className="marquee-band" aria-label="Twiggy Genie highlights">
+        <div className="marquee-track">
+          {[0, 1].map((dup) => (
+            <div className="marquee-group" key={dup} aria-hidden={dup === 1}>
+              {[
+                "Crave It, Ask Genie",
+                "Bold Flavours",
+                "Diet-Safe Picks",
+                "Fresh Combos Daily",
+                "Zero Guesswork",
+                "Live Order Tracking",
+                "Allergen Checked",
+              ].map((quote) => (
+                <span className="marquee-item" key={quote}>
+                  <span>{quote}</span>
+                  <span className="marquee-star" aria-hidden="true">✦</span>
+                </span>
+              ))}
+            </div>
+          ))}
         </div>
-        <div className="footer-bottom">
-          <span>© 2026 Twiggy Genie · Bengaluru, India</span>
-          <small>Sample contact details for demo use</small>
+      </div>
+      <footer className="site-footer">
+        <div className="footer-inner">
+          <div className="footer-top">
+            <div className="footer-logo-wrap">
+              <Brand />
+            </div>
+            <div className="footer-social">
+              <span className="footer-social-label">Find us on</span>
+              <div className="social-icons" aria-label="Social media">
+                <a href="https://youtube.com/@twiggygenie.example" target="_blank" rel="noreferrer" aria-label="YouTube">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+                    <path d="M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5a2.7 2.7 0 0 0-1.9 1.9C2 8.9 2 12 2 12s0 3.1.4 4.8a2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.4-1.7.4-4.8.4-4.8s0-3.1-.4-4.8ZM10 15.2V8.8L15.6 12 10 15.2Z" />
+                  </svg>
+                </a>
+                <a href="https://facebook.com/twiggygenie.example" target="_blank" rel="noreferrer" aria-label="Facebook">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+                    <path d="M13.5 21v-7.5H16l.4-3h-2.9V8.6c0-.9.3-1.5 1.5-1.5h1.5V4.4c-.3 0-1.2-.1-2.2-.1-2.2 0-3.7 1.3-3.7 3.8v2.4H8v3h2.6V21h2.9Z" />
+                  </svg>
+                </a>
+                <a href="https://instagram.com/twiggygenie.example" target="_blank" rel="noreferrer" aria-label="Instagram">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="5" />
+                    <circle cx="12" cy="12" r="4" />
+                    <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+                  </svg>
+                </a>
+                <a href="https://x.com/twiggygenie.example" target="_blank" rel="noreferrer" aria-label="X">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+                    <path d="M18.2 3h2.9l-6.3 7.2L22 21h-5.8l-4.5-6-5.2 6H3.6l6.7-7.7L2.5 3h5.9l4.1 5.5L18.2 3Zm-1 16.3h1.6L7.4 4.6H5.7l11.5 14.7Z" />
+                  </svg>
+                </a>
+              </div>
+            </div>
+          </div>
+          <div className="footer-grid">
+            <div className="footer-col">
+              <h4>Cities we serve</h4>
+              <ul className="footer-list">
+                <li>Bengaluru</li>
+                <li>Pune</li>
+                <li>Mumbai</li>
+                <li>Delhi</li>
+                <li>Hyderabad</li>
+                <li>Chennai</li>
+              </ul>
+            </div>
+            <div className="footer-col">
+              <h4>Our promise</h4>
+              <ul className="footer-list">
+                <li>Diet &amp; allergen checked</li>
+                <li>Single-restaurant ETA</li>
+                <li>Explicit order preview</li>
+                <li>Live status tracking</li>
+              </ul>
+            </div>
+            <div className="footer-col">
+              <h4>Quick links</h4>
+              <nav className="footer-links" aria-label="Footer navigation">
+                <a href="/#how">How it works</a>
+                <a href="/register">Create account</a>
+                <a href="/login">Sign in</a>
+              </nav>
+            </div>
+            <div className="footer-col">
+              <h4>Contact us</h4>
+              <p>Twiggy Genie Technologies Pvt. Ltd.</p>
+              <p>42 Indiranagar 100 Feet Road, Bengaluru, Karnataka 560038</p>
+              <p>
+                <a href="tel:+918041230000">+91 80 4123 0000</a>
+              </p>
+              <p>
+                <a href="mailto:support@twiggygenie.example">
+                  support@twiggygenie.example
+                </a>
+              </p>
+              <small>Daily, 9:00 AM – 11:00 PM IST</small>
+            </div>
+          </div>
+          <div className="footer-help">
+            We are here to help you. Call us at{" "}
+            <a href="tel:+918041230000">+91 80 4123 0000</a>
+          </div>
+          <div className="footer-bottom">
+            <span>© 2026 Twiggy Genie · Bengaluru, India</span>
+            <small>Sample contact &amp; social details for demo use</small>
+          </div>
         </div>
       </footer>
     </>
@@ -181,8 +257,8 @@ function Auth({ signup }) {
                   "POST",
                   data,
                 );
-                sessionStorage.clear();
-                location.assign(signup ? "/login?registered=1" : "/dashboard");
+                sessionStorage.removeItem("conversation");
+                location.assign(signup ? "/login?registered=1" : sessionStorage.getItem("pendingInvite") ? "/groups" : "/overview");
               } catch (err) {
                 E(err.message);
               } finally {
@@ -201,6 +277,8 @@ function Auth({ signup }) {
                   ? "If the address was available, your account is ready. Please sign in."
                   : "Sign in to your kitchen."}
             </p>
+            {sessionStorage.getItem("pendingInvite") &&
+              <p className="notice">Your group invitation will be ready after you sign in.</p>}
             <div className="grid">
               <label className="wide">
                 Email
@@ -240,8 +318,20 @@ function Auth({ signup }) {
   );
 }
 const path = location.pathname;
+function captureInvitation() {
+  if (location.pathname !== "/groups" || !location.hash.startsWith("#join=")) return false;
+  const token = location.hash.slice(6).trim();
+  sessionStorage.setItem("pendingInvite", /^[A-Za-z0-9_-]{32,128}$/.test(token) ? token : "invalid");
+  history.replaceState(null, "", "/groups");
+  return true;
+}
+captureInvitation();
+// Following a link while already on /groups only changes the fragment.
+window.addEventListener("hashchange", () => {
+  if (captureInvitation()) location.reload();
+});
 function App() {
-  if (["/dashboard", "/app", "/profile", "/orders"].includes(path)) {
+  if (["/dashboard", "/app", "/profile", "/orders", "/cart", "/overview", "/groups", "/explore"].includes(path)) {
     return <Dashboard />;
   }
   if (["/register", "/signup", "/login"].includes(path))

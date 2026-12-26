@@ -126,13 +126,17 @@ class Cart:
         return self.issue(current, 1)
 
     def place(self, identifier):
+        return self.confirm(identifier, self.snapshot, personal=True)
+
+    def confirm(self, identifier, snapshot, *, personal=False):
+        # Both checkout paths compare the complete, freshly validated snapshot.
         preview = self.execute("""
             SELECT * FROM order_previews WHERE id=:id AND cart_id=:cart AND user_id=:owner
             AND expires_at>clock_timestamp() AND consumed_at IS NULL FOR UPDATE
         """, id=identifier).mappings().one_or_none()
         if not preview:
             reject("INVALID_CONFIRMATION")
-        current = self.snapshot()
+        current = snapshot()
         if preview["profile_version"] != self.profile["version"] or current != preview["snapshot"]:
             reject("PREVIEW_CHANGED")
         self.execute("UPDATE order_previews SET consumed_at=now() WHERE id=:id", id=identifier)
@@ -145,14 +149,16 @@ class Cart:
                     statement_timestamp()+:eta * interval '1 minute')
         """, id=order_id, restaurant=current["items"][0]["restaurant_id"], preview=identifier,
             total=current["total"], eta=current["eta_minutes"])
-        self.execute("""
-            INSERT INTO order_items(order_id,dish_id,dish_name,quantity,unit_price,allergens)
-            SELECT :id,d.id,d.name,i.quantity,d.price,d.allergens FROM cart_items i
-            JOIN dishes d ON d.id=i.dish_id WHERE i.cart_id=:cart
-        """, id=order_id)
-        self.execute("DELETE FROM cart_items WHERE cart_id=:cart")
-        # Keep the saved choices and discard any tighter one-off cart limit.
-        self.bump(self.cart["saved_budget"] if self.cart["preferences_set"] else None)
+        for line in current["items"]:
+            self.execute("""
+                INSERT INTO order_items(order_id,dish_id,dish_name,quantity,unit_price,allergens)
+                VALUES (:id,:dish,:name,:qty,:price,CAST(:allergens AS jsonb))
+            """, id=order_id, dish=line["id"], name=line["name"], qty=line["quantity"],
+                price=line["price"], allergens=json.dumps(line["allergens"]))
+        if personal:
+            self.execute("DELETE FROM cart_items WHERE cart_id=:cart")
+            # Keep the saved choices and discard any tighter one-off cart limit.
+            self.bump(self.cart["saved_budget"] if self.cart["preferences_set"] else None)
         return {"order_id": order_id, "status": "PLACED", "total": current["total"]}
 
 

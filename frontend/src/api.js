@@ -15,7 +15,7 @@ export async function request(path, method = "GET", data, signal) {
   if (!res.ok) {
     const e = await res.json().catch(() => ({}));
     if (res.status === 401 && path !== "/auth/login") {
-      sessionStorage.clear();
+      sessionStorage.removeItem("conversation");
       location.assign("/login");
     }
     throw Error(

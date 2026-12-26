@@ -2,7 +2,6 @@
 import argparse
 import asyncio
 import httpx
-import os
 from app.mcp_client import connect
 
 
@@ -10,7 +9,7 @@ async def run(base):
     async with httpx.AsyncClient(base_url=base, timeout=45) as api:
         assert (await api.post("/mcp")).status_code == 401
         async def token():
-            res = await api.post("/api/eval/token", headers={"X-Eval-Key": os.environ["EVAL_API_KEY"]}, json=dict(city="Bengaluru", diet="veg", allergens=["peanut"], budget=800))
+            res = await api.post("/api/eval/token", json=dict(city="Bengaluru", diet="veg", allergens=["peanut"], budget=800))
             res.raise_for_status()
             return res.json()["token"]
         first, second = await token(), await token()

@@ -10,7 +10,7 @@ Explain how foreign keys preserve restaurant relationships, unique IDs make seed
 
 ## Step 2
 
-A signup creates a user, profile, and cart together in one transaction. Argon2id hashes the password before storage. Login verifies that hash and issues a signed one-hour JWT in an HttpOnly browser cookie or an external bearer response (`sub`, `iss`, `aud`, `exp`). Authentication verifies session revocation, the token signature and claims on both REST endpoints and `/mcp`. Trusted evaluators supply X-Eval-Key to `POST /api/eval/token` and receive an isolated profile and empty cart. Profile changes increment `profiles.version` and expire pending previews.
+A signup creates a user, profile, and cart together in one transaction. Argon2id hashes the password before storage. Login verifies that hash and issues a signed one-hour JWT in an HttpOnly browser cookie or an external bearer response (`sub`, `iss`, `aud`, `exp`). Authentication verifies session revocation, the token signature and claims on both REST endpoints and `/mcp`. Judges send just the JSON profile to `POST /api/eval/token` and receive an isolated profile and empty cart. Profile changes increment `profiles.version` and expire pending previews.
 
 ## Step 3
 

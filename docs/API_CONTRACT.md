@@ -10,7 +10,7 @@ External clients use `Authorization: Bearer <token>`. Browser clients use same-o
 
 | Route | Input | Success |
 |---|---|---|
-| POST /api/eval/token | X-Eval-Key header plus diet, allergens, city, budget | 200 with a single token field |
+| POST /api/eval/token | JSON diet, allergens, city, budget. No API key required | 200 with a single token field |
 | POST /api/auth/signup | city, allergens, email, password (12–128 characters), address, lat, lng | 202 with the same message for both new and existing addresses. Sign in separately |
 | POST /api/auth/login | email, password | 200 with token for external clients, or a cookie and signed_in for web |
 | POST /api/auth/logout | active session | 200 with signed_out. Revokes this token for REST and MCP |
@@ -19,7 +19,7 @@ External clients use `Authorization: Bearer <token>`. Browser clients use same-o
 
 Each eval request creates a fresh independent user and empty cart. Supported diets are veg, jain, eggetarian and nonveg. Use one of the six catalogue cities. Eval users start at documented city centers in app/profile_types.py. Budget is a nonnegative INR amount with up to two decimal places. Coordinates must be updated together. Profile edits increment the profile version and expire existing previews.
 
-Malformed bodies return 422 without echoing their contents. Missing or invalid credentials return 401. Evaluator provisioning returns 403 when EVAL_API_KEY is absent or shorter than 32 bytes. Use a private key for trusted evaluators only. Rate limits return 429 with Retry-After. Database windows are 10 signups, 15 logins and 60 eval-token requests per minute per peer IP. Login also allows six attempts per peer and email pair per minute. Configure trusted proxies carefully so peer IPs are accurate.
+Malformed bodies return 422 without echoing their contents. Missing or invalid credentials return 401. The judge can send `{"diet":"veg","allergens":["peanut"],"city":"Pune","budget":500}` without credentials. The returned `{"token":"..."}` works as the MCP bearer token. Public evaluator accounts can use commerce and MCP, receive only cached dish images and cannot run Gemini chat. Trusted chat tests can include `X-Eval-Key`. Supplying a key returns 403 if trusted access is disabled and 401 if the configured key does not match. Rate limits return 429 with Retry-After. Database windows are 10 signups, 15 logins and 60 eval-token requests per minute per peer IP. Login also allows six attempts per peer and email pair per minute. Configure trusted proxies carefully so peer IPs are accurate.
 
 ## Commerce
 
@@ -65,6 +65,9 @@ POST and GET /mcp use authenticated MCP Streamable HTTP. Send Authorization: Bea
 | track_order, cancel_order | order_id |
 | build_meal_combo | max_total, optional quantity_each, max_eta_minutes and min_spice |
 | add_combo | first_dish_id, second_dish_id, quantity_each, max_total |
+| get_contextual_suggestions | No arguments. Returns the suggestions response below |
+| create_group_order | name, restaurant_id, optional budget. Returns a new empty group |
+| view_group_cart | group_id (UUID). Returns a member-specific group view |
 
 Business rejections are MCP tool errors. The model is not allowed to call place_order; the server places only after the user's explicit confirmation of a preview. Database checks enforce preview ownership, expiry, cart/profile version and replay protection regardless of client behavior.
 
@@ -101,3 +104,26 @@ GEMINI_API_KEY and LLM_MODEL are private backend settings. Missing settings retu
 ## Order preferences
 
 The dashboard asks for diet and budget before browsing or chatting. These choices persist across checkout and sign-in until explicitly changed. A tighter max_total supplied on an add or preview applies only to the active cart. Checkout restores the saved budget. Account profiles retain delivery details and allergens. Account users must set order preferences before searching or adding dishes. The MCP set_order_preferences tool provides the same choice. Older clients may still supply diet and budget at signup, but must choose again when ordering. Catalogue results group variants of a dish within each restaurant. Restaurant choices retain their own price and ETA.
+
+## Dashboard extensions
+
+All routes below require the existing web session or bearer token. `GET /api/suggestions` returns city, time_period (IST), weather and up to five distinct dishes with restaurant, ETA, price, reason and usual. The personal cart restricts restaurant and remaining budget. `GET /api/context/weather` returns condition and temperature in Celsius or null. Only city center coordinates go to [Open-Meteo](https://open-meteo.com/en/docs). Weather is optional and cached for 15 minutes. Failures retry after 90 seconds.
+
+| Method and path | Input and behavior |
+|---|---|
+| GET /api/groups | Up to 30 summaries with member_count and totals, open groups first |
+| POST /api/groups | name (1–60 characters), restaurant_id, optional nonnegative integer budget in INR |
+| GET /api/groups/{id} | Group, version, total, member labels, subtotals, own-line flags and status |
+| GET /api/groups/{id}/menu | Dishes compatible with the host and the requesting member |
+| POST /api/groups/{id}/invite | Host gets the same token and expires_at on repeat requests. After expiry the same URL is reactivated for two hours |
+| POST /api/groups/invitation | Authenticated preview with token. Returns name and restaurant without joining |
+| POST /api/groups/join | token from invitation. Already joined members keep their seat |
+| GET /api/groups/{id}/stream | SSE group events with a member-specific group view. Reconnect while active |
+| POST /api/groups/{id}/items | dish_id, quantity, version |
+| PATCH /api/groups/{id}/items/{line} | Absolute quantity and version, own line only |
+| DELETE /api/groups/{id}/items/{line}?version=N | Remove own line |
+| POST /api/groups/{id}/preview | Host supplies version and receives the checkout summary and confirmation_id |
+| POST /api/groups/{id}/checkout | Host supplies confirmation_id. Above ₹2,000, CONFIRM_AGAIN requires a second approval using the new ID |
+| POST /api/groups/{id}/close | Host closes an unplaced cart and revokes its invitation |
+
+Use the latest version after a 409 conflict. Each member orders their own dishes subject to their saved diet, allergens and budget. Each dish must also respect the host’s diet and allergens. The host controls the group budget and delivery address. Groups use one restaurant, up to 20 signed-in members and a two-hour invitation. The host owns the resulting simulated order. The group view shares status without addresses, emails or private profile data. Personal carts keep their items.

@@ -108,15 +108,20 @@ def logout(response: Response, token: str = Depends(access_token), owner=Depends
     return {"signed_out": True}
 
 
-def register(profile, email=None, password_hash=None):
+def public_evaluator(owner):
+    with engine().connect() as conn:
+        return conn.scalar(text("SELECT public_eval FROM users WHERE id=:u"), {"u": owner})
+
+
+def register(profile, email=None, password_hash=None, public_eval=False):
     user_id = uuid4()
     lat, lng = CENTERS[profile.city]
     with engine().begin() as conn:
         inserted = conn.scalar(text("""
-            INSERT INTO users (id, email, password_hash, is_eval_user)
-            VALUES (:id, :email, :hash, :eval)
+            INSERT INTO users (id, email, password_hash, is_eval_user, public_eval)
+            VALUES (:id, :email, :hash, :eval, :public)
             ON CONFLICT (email) DO NOTHING RETURNING id
-        """), {"id": user_id, "email": email, "hash": password_hash, "eval": email is None})
+        """), {"id": user_id, "email": email, "hash": password_hash, "eval": email is None, "public": public_eval})
         if inserted is None:
             return None
         conn.execute(text("""
@@ -135,12 +140,14 @@ def register(profile, email=None, password_hash=None):
 def eval_token(profile: EvalProfile, request: Request):
     key = Settings().eval_api_key
     expected = key.get_secret_value().encode() if key else b""
-    if len(expected) < 32:
-        raise HTTPException(403, "Evaluator access is disabled.")
-    if not hmac.compare_digest(request.headers.get("x-eval-key", "").encode(), expected):
-        raise unauthorized()
+    supplied = request.headers.get("x-eval-key")
+    if supplied is not None:
+        if len(expected) < 32:
+            raise HTTPException(403, "Trusted evaluator access is disabled.")
+        if not hmac.compare_digest(supplied.encode(), expected):
+            raise unauthorized()
     limit_request(request, 60)
-    return Token(token=create_token(register(profile)))
+    return Token(token=create_token(register(profile, public_eval=supplied is None)))
 
 
 @router.post("/auth/signup", status_code=202)

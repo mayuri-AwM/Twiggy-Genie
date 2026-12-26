@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Brand, ProfileFields, fields } from "./shared";
+import Sidebar, { routes } from "./components/Sidebar";
+import Overview, { greeting } from "./pages/Overview";
+import GroupOrders from "./pages/GroupOrders";
+import { ProfileFields, fields } from "./shared";
 import { api, request, events, fetchDishImages, normalizeDishName, dishPhotoUrl } from "./api";
 
 function ChatOrderTracker({ orderId }) {
@@ -189,11 +192,7 @@ function TrackingTimeline({ status, timeline = [] }) {
 
 export default function Dashboard() {
   const [tab, setTab] = useState(
-      location.pathname === "/orders"
-        ? "Orders"
-        : location.pathname === "/profile"
-          ? "Profile"
-          : "Genie",
+      Object.keys(routes).find(key => routes[key] === location.pathname) || "Genie",
     ),
     [cart, setCart] = useState(null),
     [profile, setProfile] = useState(null),
@@ -217,7 +216,8 @@ export default function Dashboard() {
     [editingPreferences, setEditingPreferences] = useState(false),
     [menuRestaurant, setMenuRestaurant] = useState(""),
     [exploreCuisine, setExploreCuisine] = useState(""),
-    [exploreMeta, setExploreMeta] = useState(null);
+    [exploreMeta, setExploreMeta] = useState(null),
+    [toast, setToast] = useState("");
   const cid = useRef(sessionStorage.getItem("conversation")),
     rec = useRef(null),
     voiceDraft = useRef(false),
@@ -225,7 +225,13 @@ export default function Dashboard() {
     inGenie = useRef(true),
     baseTranscript = useRef(""),
     last = useRef(null),
+    toastTimer = useRef(null),
     lock = useRef(false);
+  function showToast(text) {
+    setToast(text);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(""), 3000);
+  }
   async function refresh() {
     const [c, p, o] = await Promise.all([
       api("/cart"),
@@ -253,6 +259,7 @@ export default function Dashboard() {
     return () => {
       rec.current?.abort();
       window.speechSynthesis?.cancel();
+      clearTimeout(toastTimer.current);
     };
   }, []);
   useEffect(() => {
@@ -300,7 +307,7 @@ export default function Dashboard() {
       setBusy(false);
     }
   }
-  function edit(path, method, data, note = "") {
+  function edit(path, method, data, note = "", isToast = false) {
     return act(async () => {
       setCart(await api(path, method, data));
       setPreview(null);
@@ -308,7 +315,8 @@ export default function Dashboard() {
         setPlacedOrder(null);
         setTrackedOrder(null);
         setTimeline([]);
-        setNotice(note);
+        if (isToast) showToast(note);
+        else setNotice(note);
       }
     });
   }
@@ -317,7 +325,8 @@ export default function Dashboard() {
       "/cart/items",
       "POST",
       { dish_id: id },
-      name ? `Added ${name} to cart.` : "Added to cart.",
+      name ? `Added ${name} to cart` : "Added to cart",
+      true,
     );
   function stopSpeaking() {
     utterance.current = null;
@@ -536,51 +545,36 @@ export default function Dashboard() {
     }
   }, [tab, cart?.preferences_set, editingPreferences]);
   const select = (t) => {
+    history.replaceState(null, "", routes[t]);
     setTab(t);
+    setEditingPreferences(false);
     setError("");
+    setNotice("");
+    window.scrollTo(0, 0);
   };
+  const cartCount = cart?.items?.reduce((sum, item) => sum + item.quantity, 0) || 0;
   return (
-    <>
-      <header>
-        <Brand />
-        <nav>
-          <span>{profile?.city}</span>
-          <button
-            className="outline"
-            disabled={busy}
-            onClick={() => act(async () => {
-              await api("/auth/logout", "POST");
-              sessionStorage.clear();
-              location.replace("/");
-            })}
-          >
-            Sign out
-          </button>
-        </nav>
-      </header>
+    <div className="kitchen-layout">
+      <Sidebar tab={tab} select={select} city={profile?.city} busy={busy} cartCount={cartCount}
+        logout={() => act(async () => {
+          await api("/auth/logout", "POST");
+          sessionStorage.clear();
+          location.replace("/");
+        })} />
       <main className="workspace">
         <div className="eyebrow">YOUR KITCHEN</div>
-        <h2>{tab === "Genie" ? "What sounds good?" : tab}</h2>
-        <div className="tabs">
-          {["Genie", "Explore", "Orders", "Profile"].map((t) => (
-            <button
-              className={tab === t ? "selected" : ""}
-              key={t}
-              onClick={() => select(t)}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
+        <h2>{tab === "Overview" ? greeting() : tab === "Genie" ? "What sounds good?" : tab}</h2>
         {error && <p role="alert">{error}</p>}
         {notice && !placedOrder && (
           <p className="notice" role="status">
             {notice}
           </p>
         )}
-        <div className="columns">
+        {tab === "Group Orders" && cart && !cart.preferences_set && sessionStorage.getItem("pendingInvite") &&
+          <p className="notice">Save your food preferences to continue to the group invitation.</p>}
+        <div className={tab === "Group Orders" ? "columns group-mode" : "columns single-page"}>
           <section className="panel main-panel">
-            {cart && (tab === "Genie" || tab === "Explore") && (
+            {cart && ["Overview", "Genie", "Explore", "Group Orders", "Cart"].includes(tab) && (
               !cart.preferences_set || editingPreferences ? (
                 <OrderPreferences key={String(cart.order_diet) + editingPreferences} cart={cart} busy={busy}
                   save={savePreferences} cancel={cart.preferences_set ? () => setEditingPreferences(false) : null} />
@@ -591,6 +585,10 @@ export default function Dashboard() {
                 </div>
               )
             )}
+            {tab === "Overview" && cart?.preferences_set && !editingPreferences &&
+              <Overview {...{ cart, select, add, busy }} />}
+            {tab === "Group Orders" && cart?.preferences_set && !editingPreferences &&
+              <GroupOrders {...{ act, busy, refresh }} />}
             {tab === "Genie" && (cart?.preferences_set || placedOrder) && !editingPreferences && (
               <div className="section-card">
                 <div className="panelhead">
@@ -662,7 +660,7 @@ export default function Dashboard() {
                                     );
                                     setPreview(null);
                                     setPlacedOrder(null);
-                                    setNotice("Combo added to cart.");
+                                    showToast("Combo added to cart");
                                   })
                                 }
                               >
@@ -850,42 +848,244 @@ export default function Dashboard() {
               </div>
             )}
             {tab === "Orders" && (
-              <div className="section-card">
-                <h3>Order history</h3>
-                {!orders.length && <p>Your placed orders will appear here.</p>}
-                {orders.map((o) => (
-                  <article key={o.order_id} className="order-history-row">
-                    <div>
-                      <strong>
-                        ₹{o.total} · {o.status.replaceAll("_", " ")}
-                      </strong>
-                    </div>
-                    <div className="order-history-actions">
+              <>
+                {placedOrder && track === placedOrder.order_id && (
+                  <section className="panel placed-order" id="order-tracking" role="status">
+                    <div className="placed-header">
+                      <span className="placed-badge">Order tracking</span>
                       <button
-                        onClick={() => trackOrder(o)}
+                        type="button"
+                        className="dismiss-btn"
+                        aria-label="Close order tracking"
+                        onClick={() => {
+                          setTrackedOrder(null);
+                          setTimeline([]);
+                        }}
                       >
-                        Track
+                        ×
                       </button>
-                      {["PLACED", "ACCEPTED", "PREPARING"].includes(o.status) && (
+                    </div>
+                    <h3>Live order status</h3>
+                    {placedOrder.total != null && (
+                      <p className="placed-meta">
+                        Total ₹{placedOrder.total} ·{" "}
+                        {(status || placedOrder.status || "PLACED").replaceAll("_", " ")}
+                      </p>
+                    )}
+                    <TrackingTimeline status={status || placedOrder.status || "PLACED"} timeline={timeline} />
+                  </section>
+                )}
+                <div className="section-card">
+                  <h3>Order history</h3>
+                  {!orders.length && <p>Your placed orders will appear here.</p>}
+                  {orders.map((o) => (
+                    <article key={o.order_id} className="order-history-row">
+                      <div>
+                        <strong>
+                          ₹{o.total} · {o.status.replaceAll("_", " ")}
+                        </strong>
+                      </div>
+                      <div className="order-history-actions">
+                        <button onClick={() => trackOrder(o)}>Track</button>
+                        {["PLACED", "ACCEPTED", "PREPARING"].includes(o.status) && (
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              act(async () => {
+                                if (!window.confirm("Cancel this order?")) return;
+                                await api(
+                                  "/orders/" + o.order_id + "/cancel",
+                                  "POST",
+                                );
+                                await refresh();
+                              })
+                            }
+                          >
+                            Cancel order
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </>
+            )}
+            {tab === "Cart" && (
+              <div className="cart-page-grid">
+                {placedOrder && (
+                  <section className="panel placed-order" id="order-tracking" role="status">
+                    <div className="placed-header">
+                      <span className="placed-badge">
+                        {track === placedOrder.order_id ? "Order tracking" : "✓ Order placed"}
+                      </span>
+                      <button
+                        type="button"
+                        className="dismiss-btn"
+                        aria-label="Dismiss order confirmation"
+                        onClick={() => {
+                          setPlacedOrder(null);
+                          setTrackedOrder(null);
+                          setTimeline([]);
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <h3>
+                      {track === placedOrder.order_id
+                        ? "Live order status"
+                        : "Order confirmed"}
+                    </h3>
+                    {placedOrder.total != null && (
+                      <p className="placed-meta">
+                        Total ₹{placedOrder.total} ·{" "}
+                        {(status || placedOrder.status || "PLACED").replaceAll("_", " ")}
+                      </p>
+                    )}
+                    {track === placedOrder.order_id ? (
+                      <TrackingTimeline status={status || placedOrder.status || "PLACED"} timeline={timeline} />
+                    ) : (
+                      <button className="primary track-btn" onClick={() => trackOrder(placedOrder)}>
+                        Track order →
+                      </button>
+                    )}
+                  </section>
+                )}
+                <div className="panel cart cart-page-card">
+                  <div className="eyebrow">YOUR ORDER</div>
+                  <h3>Live cart</h3>
+                  {!cart ? (
+                    <p>Loading cart…</p>
+                  ) : (
+                    <>
+                      {!cart.items.length && (
+                        <div className="empty-cart-state">
+                          <p>
+                            {placedOrder ? "Your cart is ready for a new order." : "Your cart is empty."}
+                          </p>
+                          <button type="button" onClick={() => select("Explore")}>
+                            Browse dishes →
+                          </button>
+                        </div>
+                      )}
+                      {cart.items.map((i) => (
+                        <article key={i.id}>
+                          <strong>{displayName(i.name)}</strong>
+                          <span>₹{i.price * i.quantity}</span>
+                          <div>
+                            <button
+                              aria-label={"Decrease " + i.name}
+                              disabled={busy}
+                              onClick={() =>
+                                edit(
+                                  "/cart/items/" + i.id,
+                                  i.quantity === 1 ? "DELETE" : "PATCH",
+                                  i.quantity === 1
+                                    ? undefined
+                                    : { quantity: i.quantity - 1 },
+                                )
+                              }
+                            >
+                              −
+                            </button>{" "}
+                            {i.quantity}{" "}
+                            <button
+                              disabled={busy}
+                              aria-label={"Increase " + i.name}
+                              onClick={() =>
+                                edit("/cart/items/" + i.id, "PATCH", {
+                                  quantity: i.quantity + 1,
+                                })
+                              }
+                            >
+                              +
+                            </button>
+                          </div>
+                        </article>
+                      ))}
+                      <p className="total">
+                        Total <b>₹{cart.total}</b>
+                      </p>
+                      {cart.warnings
+                        .filter((w) => !(!cart.items.length && w === "ORDER_PREFERENCES_REQUIRED"))
+                        .map((w) => (
+                          <small className="cart-warning" key={w}>
+                            {w.replaceAll("_", " ").toLowerCase()}
+                          </small>
+                        ))}
+                      {!cart.items.length && cart.warnings.includes("ORDER_PREFERENCES_REQUIRED") && (
+                        <small className="cart-hint">
+                          Choose your diet and budget to get started.
+                        </small>
+                      )}
+                      {preview ? (
+                        <>
+                          <p>
+                            {preview.items
+                              .map((i) => i.quantity + " × " + displayName(i.name))
+                              .join(", ")}
+                          </p>
+                          <p>
+                            ₹{preview.total} · {preview.eta_minutes} min
+                          </p>
+                          {preview.status === "CONFIRM_AGAIN" && (
+                            <p className="notice">
+                              High-value order (over ₹2,000). Confirm once more to
+                              place it.
+                            </p>
+                          )}
+                          <button
+                            className="primary"
+                            disabled={busy}
+                            onClick={() =>
+                              act(async () => {
+                                const r = await api("/orders", "POST", {
+                                  confirmation_id: preview.confirmation_id,
+                                });
+                                if (r.status === "CONFIRM_AGAIN") {
+                                  setPreview(r);
+                                  setNotice(
+                                    `High-value order (₹${r.total}). Please confirm once more.`,
+                                  );
+                                  return;
+                                }
+                                setPreview(null);
+                                setNotice("");
+                                setOrderStatus(r.status || "PLACED");
+                                setTrackedOrder(null);
+                                setTimeline([]);
+                                setPlacedOrder({
+                                  order_id: r.order_id,
+                                  total: r.total,
+                                  status: r.status || "PLACED",
+                                });
+                                await refresh();
+                              })
+                            }
+                          >
+                            {preview.status === "CONFIRM_AGAIN"
+                              ? "Confirm high-value order"
+                              : "Confirm order"}
+                          </button>
+                        </>
+                      ) : !cart.items.length && placedOrder ? (
+                        <button className="primary order-done-btn" disabled>
+                          ✓ Order placed
+                        </button>
+                      ) : (
                         <button
-                          disabled={busy}
+                          className="primary"
+                          disabled={busy || !cart.items.length}
                           onClick={() =>
-                            act(async () => {
-                              if (!window.confirm("Cancel this order?")) return;
-                              await api(
-                                "/orders/" + o.order_id + "/cancel",
-                                "POST",
-                              );
-                              await refresh();
-                            })
+                            act(async () => setPreview(await api("/orders/preview", "POST")))
                           }
                         >
-                          Cancel order
+                          Review order →
                         </button>
                       )}
-                    </div>
-                  </article>
-                ))}
+                    </>
+                  )}
+                </div>
               </div>
             )}
             {tab === "Profile" && profile && (
@@ -911,179 +1111,24 @@ export default function Dashboard() {
               </form>
             )}
           </section>
-          <aside className="cart-column">
-            {placedOrder && (
-              <section className="panel placed-order" id="order-tracking" role="status">
-                <div className="placed-header">
-                  <span className="placed-badge">
-                    {track === placedOrder.order_id ? "Order tracking" : "✓ Order placed"}
-                  </span>
-                  <button
-                    type="button"
-                    className="dismiss-btn"
-                    aria-label="Dismiss order confirmation"
-                    onClick={() => {
-                      setPlacedOrder(null);
-                      setTrackedOrder(null);
-                      setTimeline([]);
-                    }}
-                  >
-                    ×
-                  </button>
-                </div>
-                <h3>
-                  {track === placedOrder.order_id
-                    ? "Live order status"
-                    : "Order confirmed"}
-                </h3>
-                {placedOrder.total != null && (
-                  <p className="placed-meta">
-                    Total ₹{placedOrder.total} ·{" "}
-                    {(status || placedOrder.status || "PLACED").replaceAll("_", " ")}
-                  </p>
-                )}
-                {track === placedOrder.order_id ? (
-                  <TrackingTimeline status={status || placedOrder.status || "PLACED"} timeline={timeline} />
-                ) : (
-                  <button className="primary track-btn" onClick={() => trackOrder(placedOrder)}>
-                    Track order →
-                  </button>
-                )}
-              </section>
-            )}
-            <div className="panel cart">
-            <div className="eyebrow">YOUR ORDER</div>
-            <h3>Live cart</h3>
-            {!cart ? (
-              <p>Loading cart…</p>
-            ) : (
-              <>
-                {!cart.items.length && (
-                  <p>
-                    {placedOrder ? "Your cart is ready for a new order." : "Your cart is empty."}
-                  </p>
-                )}
-                {cart.items.map((i) => (
-                  <article key={i.id}>
-                    <strong>{displayName(i.name)}</strong>
-                    <span>₹{i.price * i.quantity}</span>
-                    <div>
-                      <button
-                        aria-label={"Decrease " + i.name}
-                        disabled={busy}
-                        onClick={() =>
-                          edit(
-                            "/cart/items/" + i.id,
-                            i.quantity === 1 ? "DELETE" : "PATCH",
-                            i.quantity === 1
-                              ? undefined
-                              : { quantity: i.quantity - 1 },
-                          )
-                        }
-                      >
-                        −
-                      </button>{" "}
-                      {i.quantity}{" "}
-                      <button
-                        disabled={busy}
-                        aria-label={"Increase " + i.name}
-                        onClick={() =>
-                          edit("/cart/items/" + i.id, "PATCH", {
-                            quantity: i.quantity + 1,
-                          })
-                        }
-                      >
-                        +
-                      </button>
-                    </div>
-                  </article>
-                ))}
-                <p className="total">
-                  Total <b>₹{cart.total}</b>
-                </p>
-                {cart.warnings
-                  .filter((w) => !(!cart.items.length && w === "ORDER_PREFERENCES_REQUIRED"))
-                  .map((w) => (
-                    <small className="cart-warning" key={w}>
-                      {w.replaceAll("_", " ").toLowerCase()}
-                    </small>
-                  ))}
-                {!cart.items.length && cart.warnings.includes("ORDER_PREFERENCES_REQUIRED") && (
-                  <small className="cart-hint">
-                    Choose your diet and budget to get started.
-                  </small>
-                )}
-                {preview ? (
-                  <>
-                    <p>
-                      {preview.items
-                        .map((i) => i.quantity + " × " + displayName(i.name))
-                        .join(", ")}
-                    </p>
-                    <p>
-                      ₹{preview.total} · {preview.eta_minutes} min
-                    </p>
-                    {preview.status === "CONFIRM_AGAIN" && (
-                      <p className="notice">
-                        High-value order (over ₹2,000). Confirm once more to
-                        place it.
-                      </p>
-                    )}
-                    <button
-                      className="primary"
-                      disabled={busy}
-                      onClick={() =>
-                        act(async () => {
-                          const r = await api("/orders", "POST", {
-                            confirmation_id: preview.confirmation_id,
-                          });
-                          if (r.status === "CONFIRM_AGAIN") {
-                            setPreview(r);
-                            setNotice(
-                              `High-value order (₹${r.total}). Please confirm once more.`,
-                            );
-                            return;
-                          }
-                          setPreview(null);
-                          setNotice("");
-                          setOrderStatus(r.status || "PLACED");
-                          setTrackedOrder(null);
-                          setTimeline([]);
-                          setPlacedOrder({
-                            order_id: r.order_id,
-                            total: r.total,
-                            status: r.status || "PLACED",
-                          });
-                          await refresh();
-                        })
-                      }
-                    >
-                      {preview.status === "CONFIRM_AGAIN"
-                        ? "Confirm high-value order"
-                        : "Confirm order"}
-                    </button>
-                  </>
-                ) : !cart.items.length && placedOrder ? (
-                  <button className="primary order-done-btn" disabled>
-                    ✓ Order placed
-                  </button>
-                ) : (
-                  <button
-                    className="primary"
-                    disabled={busy || !cart.items.length}
-                    onClick={() =>
-                      act(async () => setPreview(await api("/orders/preview", "POST")))
-                    }
-                  >
-                    Review order →
-                  </button>
-                )}
-              </>
-            )}
-            </div>
-          </aside>
         </div>
       </main>
-    </>
+      {toast && (
+        <div className="toast-notice" role="status" aria-live="polite">
+          <span>✓ {toast}</span>
+          {tab !== "Cart" && (
+            <button
+              type="button"
+              onClick={() => {
+                setToast("");
+                select("Cart");
+              }}
+            >
+              View cart →
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

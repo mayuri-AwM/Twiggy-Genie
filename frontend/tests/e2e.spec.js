@@ -4,7 +4,7 @@ test("landing page routes to registration and login", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: /good food/i })).toBeVisible();
   await expect(page.getByText(/42 Indiranagar 100 Feet Road/i)).toBeVisible();
-  await expect(page.getByText(/\+91 80 4123 0000/)).toBeVisible();
+  await expect(page.getByText(/\+91 80 4123 0000/).first()).toBeVisible();
   await page.getByRole("link", { name: /find my meal/i }).click();
   await expect(page).toHaveURL(/\/register$/);
   await expect(page.getByRole("heading", { name: "Set your table." })).toBeVisible();

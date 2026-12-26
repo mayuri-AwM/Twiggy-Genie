@@ -53,6 +53,8 @@ test("order preferences, restaurant choices, and tracking", async ({ page }) => 
   await expect(page.getByText("Masala Dosa", { exact: true })).toHaveCount(1);
   await page.getByRole("combobox", { name: "Restaurant for Masala Dosa" }).selectOption("D0002");
   await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.locator(".toast-notice")).toContainText(/Added Masala Dosa to cart/i);
+  await page.getByRole("navigation", { name: "Kitchen" }).getByRole("button", { name: /Cart/i }).click();
   await page.getByRole("button", { name: /Review order/ }).click();
   await page.getByRole("button", { name: "Confirm order" }).click();
   await expect(page.getByText("Vegetarian · Budget ₹500")).toBeVisible();

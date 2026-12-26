@@ -18,7 +18,7 @@ http = TestClient(app)
 
 def token():
     response = http.post(
-        "/api/eval/token", headers={"X-Eval-Key": "test-evaluator-key-only-" * 2},
+        "/api/eval/token",
         json={"diet": "veg", "city": "Bengaluru", "allergens": ["peanut"], "budget": 800},
     )
     assert response.status_code == 200, response.text
@@ -45,12 +45,20 @@ def test_mcp_requires_auth_and_discovers_typed_tools(isolated, monkeypatch):
                     "search_restaurants", "get_menu", "add_to_cart", "update_cart",
                     "swap_dish", "remove_from_cart", "view_cart", "preview_order",
                     "place_order", "track_order", "cancel_order", "build_meal_combo",
-                    "add_combo",
+                    "add_combo", "set_order_preferences", "create_group_order",
+                    "view_group_cart", "get_contextual_suggestions",
                 }
                 assert expected <= by_name.keys()
                 for name in expected:
                     assert by_name[name].input_schema
                     assert by_name[name].output_schema
+                monkeypatch.setattr("app.suggestions.api.weather", lambda city: None)
+                picks = await client.call_tool("get_contextual_suggestions", {})
+                assert not picks.is_error and picks.structured_content["suggestions"]
+                group = await client.call_tool("create_group_order", {"restaurant_id": "R001", "name": "Friday"})
+                assert not group.is_error
+                view = await client.call_tool("view_group_cart", {"group_id": group.structured_content["id"]})
+                assert not view.is_error and view.structured_content["host"]
                 cart = await client.call_tool("view_cart", {})
                 assert not cart.is_error
                 assert cart.structured_content["items"] == []

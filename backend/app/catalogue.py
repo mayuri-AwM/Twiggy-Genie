@@ -79,7 +79,7 @@ def ordering_profile(profile, cart):
     return effective
 
 
-def catalogue(conn, profile, filters, restaurant_id=None):
+def catalogue(conn, profile, filters, restaurant_id=None, *, dish_limit=5):
     if profile.get("order_preferences_required") and not profile.get("preferences_set"):
         reject("ORDER_PREFERENCES_REQUIRED")
     params = {"value": restaurant_id or profile["city"]}
@@ -126,6 +126,6 @@ def catalogue(conn, profile, filters, restaurant_id=None):
         return {"restaurant_id": restaurant_id, "restaurant_name": restaurant_name, "dishes": groups.get(restaurant_id, {}).get("matching_dishes", [])[:filters.limit]}
     result = list(groups.values())[:filters.limit]
     for group in result:
-        group["matching_dishes"] = group["matching_dishes"][:5]
+        group["matching_dishes"] = group["matching_dishes"][:dish_limit]
         group["eta_minutes"] = min(d["eta_minutes"] for d in group["matching_dishes"])
     return {"restaurants": result}
