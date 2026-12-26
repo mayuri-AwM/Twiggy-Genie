@@ -30,3 +30,15 @@ test("cookie login survives a reload and sign-out ends the session", async ({ pa
   await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/login$/);
 });
+
+test("a legacy token-only API cannot cause a dashboard redirect loop", async ({ page }) => {
+  await page.route("**/api/auth/login", route => route.fulfill({ json: { token: "legacy-test-value" } }));
+  await page.goto("/login");
+  await page.getByLabel("Email").fill("test@example.org");
+  await page.getByLabel("Password").fill("test-password");
+  await page.getByRole("button", { name: /sign in/i }).click();
+  await expect(page.getByRole("alert")).toContainText("sign-in service needs an update");
+  await expect(page).toHaveURL(/\/login$/);
+  expect(await page.evaluate(() => sessionStorage.getItem("session"))).toBeNull();
+  await expect(page.getByRole("button", { name: /sign in/i })).toBeEnabled();
+});

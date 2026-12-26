@@ -18,6 +18,10 @@ export async function request(path, method = "GET", data, signal) {
       sessionStorage.removeItem("conversation");
       location.assign("/login");
     }
+    if (e.detail?.code === "LOCATION_NOT_SERVED")
+      throw Error("Twiggy is not available here. Available cities: " + e.detail.cities.join(", ") + ".");
+    if (e.detail?.code === "CITY_COORDINATES_MISMATCH")
+      throw Error("Coordinates match " + e.detail.detected_city + ". Select that city or update the coordinates.");
     throw Error(
       typeof e.detail === "string"
         ? e.detail

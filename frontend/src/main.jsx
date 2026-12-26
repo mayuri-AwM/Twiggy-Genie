@@ -235,7 +235,8 @@ function Landing() {
 }
 function Auth({ signup }) {
   const [error, E] = useState(""),
-    [busy, B] = useState(false);
+    [busy, B] = useState(false),
+    [slow, setSlow] = useState(false);
   return (
     <>
       <Header />
@@ -251,17 +252,26 @@ function Auth({ signup }) {
               const data = fields(e.currentTarget);
               B(true);
               E("");
+              const timer = setTimeout(() => setSlow(true), 5000);
               try {
-                await api(
+                const result = await api(
                   signup ? "/auth/signup" : "/auth/login",
                   "POST",
                   data,
                 );
+                // An older API may return a bearer token without a browser cookie.
+                // Never save that credential or navigate to a protected page with it.
+                if (!signup && result?.signed_in !== true) {
+                  E("The sign-in service needs an update. Please try again after the server is updated.");
+                  return;
+                }
                 sessionStorage.removeItem("conversation");
                 location.assign(signup ? "/login?registered=1" : sessionStorage.getItem("pendingInvite") ? "/groups" : "/overview");
               } catch (err) {
                 E(err.message);
               } finally {
+                clearTimeout(timer);
+                setSlow(false);
                 B(false);
               }
             }}
@@ -299,6 +309,7 @@ function Auth({ signup }) {
               {signup && <ProfileFields />}
             </div>
             {error && <p role="alert">{error}</p>}
+            {slow && <p role="status">The server is taking longer than usual. It may take a minute to wake up.</p>}
             <div className="auth-actions">
               <button className="primary" disabled={busy}>
                 {busy

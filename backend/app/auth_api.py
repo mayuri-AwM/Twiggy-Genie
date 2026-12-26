@@ -11,6 +11,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import text
 
 from app.config import Settings
+from app.coverage import validate_location
 from app.db import get_engine
 from app.profile_types import CENTERS, EvalProfile, Login, Profile, ProfilePatch, Signup, Token
 from app.security import create_token, passwords, resolve_token, signing_key, unauthorized
@@ -152,6 +153,7 @@ def eval_token(profile: EvalProfile, request: Request):
 
 @router.post("/auth/signup", status_code=202)
 def signup(data: Signup, request: Request):
+    validate_location(data.city, data.lat, data.lng)
     limit_request(request, 10)
     register(data, data.email.casefold(), passwords.hash(data.password.get_secret_value()))
     return {"message": "If the address was available, your account is ready. Please sign in."}
@@ -206,6 +208,13 @@ def edit_profile(data: ProfilePatch, user_id: UUID = Depends(current_user)):
             expr = "CAST(:allergens AS jsonb)"
         assignments.append(f"{column}={expr}")
     with engine().begin() as conn:
+        if {"city", "lat", "lng"} & data.model_fields_set:
+            current = conn.execute(text("SELECT city,lat,lng FROM profiles WHERE user_id=:id FOR UPDATE"),
+                                   {"id": user_id}).mappings().one_or_none()
+            if current is None:
+                raise unauthorized()
+            validate_location(values.get("city", current["city"]), values.get("lat", current["lat"]),
+                              values.get("lng", current["lng"]))
         row = conn.execute(text(
             f"UPDATE profiles SET {', '.join(assignments)}, version=version+1 "
             f"WHERE user_id=:id RETURNING {PROFILE_COLUMNS}"
