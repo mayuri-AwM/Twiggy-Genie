@@ -258,6 +258,4 @@ The 25-case [evaluation report](evals/results/summary.json) recorded 0 automatic
 - Add verified ingredient and cross-contact data.
 - Support verified account linking and address geocoding.
 
-## License
 
-No license file is currently included. Add a license before granting reuse rights.
