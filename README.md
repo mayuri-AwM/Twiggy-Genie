@@ -1,6 +1,21 @@
 # Twiggy Genie
 
-**Order food in natural language through a web dashboard or any authenticated MCP client.**
+<p align="center">
+  <strong>Order food in natural language through a web dashboard or any authenticated MCP client.</strong>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Frontend-React-61DAFB?logo=react&logoColor=black" alt="React">
+  <img src="https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/AI-Gemini-4285F4?logo=googlegemini&logoColor=white" alt="Gemini">
+  <img src="https://img.shields.io/badge/MCP-17%20typed%20tools-394B39" alt="17 MCP tools">
+</p>
+
+<p align="center">
+  <a href="https://twiggy-genie-accio-project.vercel.app"><strong>Open live demo →</strong></a> ·
+  <a href="#connecting-an-mcp-client">MCP judge guide</a> ·
+  <a href="#security--safety">Security</a>
+</p>
 
 ## Live Demo Links
 
@@ -10,19 +25,15 @@
 
 Render may take a little longer to respond after inactivity.
 
-## Screenshots / Demo GIF
+## Screenshots
 
-<!-- Add screenshots here when ready. See the instructions below. -->
+<p align="center">
+  <img src="./docs/screenshots/landing.png" alt="Twiggy Genie landing page" width="900">
+</p>
 
-To add a screenshot, save it in `docs/screenshots/dashboard.png` and insert this Markdown here
-
-~~~markdown
-![Twiggy Genie landing page](Twiggy-Genie/docs/screenshots/landing.png)
-![Twiggy Genie dashboard](Twiggy-Genie/docs/screenshots/das.png)
-![Twiggy Genie](Twiggy-Genie/docs/screenshots/ginie.png)
-~~~
-
-For a GIF, use the same format with a `.gif` filename. Commit the image and README together.
+| Dashboard overview | Genie chat |
+|:---:|:---:|
+| <img src="./docs/screenshots/das.png" alt="Dashboard overview" width="440"> | <img src="./docs/screenshots/ginie.png" alt="Genie chat with dish suggestions" width="440"> |
 
 ## About the Project
 
@@ -37,6 +48,27 @@ Twiggy Genie combines a food commerce API, a remote MCP server and a Gemini-powe
 - Track simulated deliveries live and reorder favorites.
 - Share a group invite and review the shared cart as the host.
 - Get suggestions based on local time, weather and order history.
+
+## Bonus Features
+
+| Feature | How it works |
+|---|---|
+| **Group ordering** | Share a stable invite link, add items together and let the host confirm the shared cart. |
+| **Time and weather suggestions** | The dashboard ranks eligible dishes using local time, city weather and order history. |
+| **Voice ordering** | Speak a request using browser speech recognition and hear spoken replies for voice turns. |
+
+## Security & Safety
+
+| Protection | Implementation |
+|---|---|
+| **Account security** | Argon2id password hashing, signed expiring JWTs and Google OIDC with state, nonce and PKCE. |
+| **Browser sessions** | HttpOnly, Secure on HTTPS, SameSite cookies, CSRF checks and server-side token revocation on logout. |
+| **User isolation** | Authenticated carts, orders and conversations are scoped to their owner. |
+| **Safe ordering** | Code checks diet, catalogue allergens, budget and restaurant availability. Expiring, single-use previews gate checkout; orders over ₹2,000 require another confirmation. |
+| **AI safeguards** | Genie cannot place orders directly. Restaurant descriptions are excluded from model context, and cancellation requires explicit confirmation. |
+| **Abuse controls** | Database-backed rate limits, shared Gemini budgets and catalogue-only image lookups protect external services. Public evaluator tokens cannot access Gemini chat. |
+
+Allergen checks use catalogue data. Real-world cross-contact must be confirmed with the restaurant.
 
 ## Tech Stack
 
